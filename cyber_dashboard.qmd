@@ -1,0 +1,4562 @@
+---
+title: "Cybersecurity Vulnerabilities"
+subtitle: "Known Exploitation, Predicted Risk, and Software Weaknesses"
+author: "Sridevi Krishna Machar"
+date: today
+format:
+  dashboard:
+    theme: flatly
+    orientation: rows
+    scrolling: true
+    embed-resources: true
+    code-fold: true
+    code-summary: "View R Code"
+engine: knitr
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+#| include: false
+
+library(tidyverse)
+library(plotly)
+library(scales)
+library(knitr)
+
+
+# CONSISTENT VISUAL DESIGN
+
+navy <- "navy"
+blue <- "steelblue"
+teal <- "seagreen"
+orange <- "orange"
+gold <- "goldenrod"
+purple <- "purple"
+gray <- "gray20"
+charcoal <- "yellow"
+light_gray <- "lightgrey"
+
+ransom_colors <- c(
+  "Known" = orange,
+  "Unknown" = blue,
+  "Missing / other" = gray
+)
+
+risk_levels <- c(
+  "Below 10%",
+  "10% to below 50%",
+  "50% or higher"
+)
+
+risk_colors <- c(
+  "Below 10%" = teal,
+  "10% to below 50%" = gold,
+  "50% or higher" = orange
+)
+
+pct <- function(x) {
+  scales::percent(x, accuracy = 0.1)
+}
+
+num <- function(x) {
+  scales::comma(x)
+}
+
+safe_median <- function(x) {
+  if (all(is.na(x))) {
+    return(NA_real_)
+  }
+  median(x, na.rm = TRUE)
+}
+
+safe_mean <- function(x) {
+  if (all(is.na(x))) {
+    return(NA_real_)
+  }
+  mean(x, na.rm = TRUE)
+}
+
+theme_research <- function() {
+
+  theme_minimal(base_size = 12) +
+
+    theme(
+      plot.title = element_text(
+        face = "bold",
+        size = 15,
+        color = charcoal
+      ),
+
+      plot.subtitle = element_text(
+        size = 11,
+        color = "slategray",
+        margin = margin(b = 10)
+      ),
+
+      plot.caption = element_text(
+        size = 9,
+        color = "slategray"
+      ),
+
+      axis.title = element_text(
+        face = "bold",
+        color = charcoal
+      ),
+
+      axis.text = element_text(
+        color = charcoal
+      ),
+
+      panel.grid.minor = element_blank(),
+
+      panel.grid.major = element_line(
+        color = "lightgray",
+        linewidth = 0.4
+      ),
+
+      legend.position = "bottom",
+
+      legend.title = element_text(
+        face = "bold"
+      ),
+
+      plot.background = element_rect(
+        fill = "white",
+        color = NA
+      ),
+
+      panel.background = element_rect(
+        fill = "white",
+        color = NA
+      ),
+
+      plot.margin = margin(
+        12, 12, 12, 12
+      )
+    )
+}
+
+interactive_chart <- function(p) {
+
+  ggplotly(
+    p,
+    tooltip = "text"
+  ) |>
+    config(
+      displaylogo = FALSE,
+      responsive = TRUE
+    )
+}
+
+plotly_style <- function(p) {
+
+  p |>
+    layout(
+      paper_bgcolor = "white",
+      plot_bgcolor = "white",
+
+      font = list(
+        family = "Arial",
+        color = charcoal
+      ),
+
+      hoverlabel = list(
+        bgcolor = "darkslategray",
+        font = list(
+          color = "white"
+        )
+      ),
+
+      margin = list(
+        l = 70,
+        r = 30,
+        t = 45,
+        b = 65
+      )
+    ) |>
+    config(
+      displaylogo = FALSE,
+      responsive = TRUE
+    )
+}
+```
+
+```{r}
+#| label: import-data
+#| include: false
+
+
+# LOAD ORIGINAL CSV FILES
+
+cisa <- read_csv(
+  "known_exploited_vulnerabilities.csv",
+  show_col_types = FALSE
+)
+
+epss <- read_csv(
+  "epss_scores-2026-10-22.csv",
+  comment = "#",
+  show_col_types = FALSE
+)
+
+cwe <- read_csv(
+  "2000.csv",
+  skip = 1,
+  col_names = FALSE,
+  show_col_types = FALSE
+)
+
+epss_snapshot <- as.Date("2026-10-22")
+```
+
+```{r}
+#| label: validate-original-data
+#| include: false
+
+
+# VALIDATE REQUIRED VARIABLES
+
+required_cisa <- c(
+  "cveID",
+  "vendorProject",
+  "product",
+  "dateAdded",
+  "dueDate",
+  "knownRansomwareCampaignUse",
+  "cwes"
+)
+
+required_epss <- c(
+  "cve",
+  "epss",
+  "percentile"
+)
+
+stopifnot(
+  all(required_cisa %in% names(cisa)),
+  all(required_epss %in% names(epss)),
+  all(c("X1", "X2", "X5") %in% names(cwe))
+)
+
+original_quality <- tibble(
+  Dataset = c("CISA KEV", "FIRST EPSS", "MITRE CWE"),
+
+  Records = c(
+    nrow(cisa),
+    nrow(epss),
+    nrow(cwe)
+  ),
+
+  Columns = c(
+    ncol(cisa),
+    ncol(epss),
+    ncol(cwe)
+  )
+)
+
+duplicate_cisa <- sum(
+  duplicated(cisa$cveID)
+)
+
+duplicate_epss <- sum(
+  duplicated(epss$cve)
+)
+
+invalid_epss <- sum(
+  epss$epss < 0 | epss$epss > 1,
+  na.rm = TRUE
+)
+
+invalid_percentile <- sum(
+  epss$percentile < 0 |
+    epss$percentile > 1,
+  na.rm = TRUE
+)
+
+stopifnot(
+  duplicate_cisa == 0,
+  duplicate_epss == 0,
+  invalid_epss == 0,
+  invalid_percentile == 0,
+  !any(is.na(cisa$cveID)),
+  !any(is.na(epss$cve))
+)
+```
+
+```{r}
+#| label: clean-original-data
+#| include: false
+
+
+# CLEAN DATA AND STANDARDIZE IDENTIFIERS
+
+cisa_clean <- cisa |>
+  mutate(
+    cveID = str_trim(cveID),
+
+    dateAdded = as.Date(dateAdded),
+
+    dueDate = as.Date(dueDate),
+
+    cwes = na_if(
+      str_trim(cwes),
+      ""
+    )
+  )
+
+epss_clean <- epss |>
+  select(
+    cve,
+    epss,
+    percentile
+  ) |>
+  mutate(
+    cve = str_trim(cve)
+  )
+
+cwe_clean <- cwe |>
+  transmute(
+    cwe_number = str_trim(
+      as.character(X1)
+    ),
+
+    weakness_name = X2,
+
+    weakness_description = X5,
+
+    cwe_key = paste0(
+      "CWE-",
+      cwe_number
+    )
+  ) |>
+  filter(
+    str_detect(
+      cwe_key,
+      "^CWE-[0-9]+$"
+    )
+  )
+
+stopifnot(
+  !anyDuplicated(cisa_clean$cveID),
+  !anyDuplicated(epss_clean$cve),
+  !anyDuplicated(cwe_clean$cwe_key)
+)
+```
+
+```{r}
+#| label: join-cisa-epss
+#| include: false
+
+
+# JOIN CISA AND EPSS
+
+joined_data <- cisa_clean |>
+  left_join(
+    epss_clean,
+
+    by = c(
+      "cveID" = "cve"
+    )
+  )
+
+stopifnot(
+  nrow(joined_data) == nrow(cisa_clean)
+)
+```
+
+```{r}
+#| label: join-cwe
+#| include: false
+
+
+# FIRST-CWE CLASSIFICATION
+
+combined_data <- joined_data |>
+  mutate(
+    cwe_key = str_extract(
+      cwes,
+      "CWE-[0-9]+"
+    )
+  ) |>
+  left_join(
+    cwe_clean |>
+      select(
+        cwe_key,
+        weakness_name,
+        weakness_description
+      ),
+
+    by = "cwe_key"
+  )
+
+stopifnot(
+  nrow(combined_data) == nrow(cisa_clean)
+)
+```
+
+```{r}
+#| label: analytical-variables
+#| include: false
+
+
+# CREATE ANALYTICAL VARIABLES
+
+analysis_data <- combined_data |>
+  mutate(
+
+    added_year = as.integer(
+      format(dateAdded, "%Y")
+    ),
+
+    added_month = as.Date(
+      format(dateAdded, "%Y-%m-01")
+    ),
+
+    month_number = as.integer(
+      format(dateAdded, "%m")
+    ),
+
+    epss_percentage = epss * 100,
+
+    ransomware = case_when(
+      knownRansomwareCampaignUse == "Known" ~
+        "Known",
+
+      knownRansomwareCampaignUse == "Unknown" ~
+        "Unknown",
+
+      TRUE ~ "Missing / other"
+    ),
+
+    epss_category = case_when(
+      is.na(epss) ~ "Missing",
+
+      epss < 0.10 ~ "Below 10%",
+
+      epss < 0.50 ~ "10% to below 50%",
+
+      TRUE ~ "50% or higher"
+    ),
+
+    cwe_status = case_when(
+      is.na(cwes) ~
+        "Missing CWE annotation",
+
+      is.na(weakness_name) ~
+        "Unmatched CWE identifier",
+
+      TRUE ~
+        "Matched weakness name"
+    ),
+
+    weakness_name = replace_na(
+      weakness_name,
+      "Unclassified / unmatched"
+    ),
+
+    remediation_days = as.numeric(
+      dueDate - dateAdded
+    ),
+
+    valid_remediation_days = if_else(
+      remediation_days >= 0,
+      remediation_days,
+      NA_real_
+    ),
+
+    multiple_cwe = str_count(
+      replace_na(cwes, ""),
+      "CWE-[0-9]+"
+    ) > 1
+
+  )
+
+analysis_data$epss_category <- factor(
+  analysis_data$epss_category,
+
+  levels = c(
+    risk_levels,
+    "Missing"
+  )
+)
+
+analysis_data$ransomware <- factor(
+  analysis_data$ransomware,
+
+  levels = c(
+    "Known",
+    "Unknown",
+    "Missing / other"
+  )
+)
+
+scored_data <- analysis_data |>
+  filter(!is.na(epss))
+
+ransom_data <- scored_data |>
+  filter(
+    ransomware %in% c(
+      "Known",
+      "Unknown"
+    )
+  )
+```
+
+```{r}
+#| label: summary-indicators
+#| include: false
+
+
+# CALCULATE DASHBOARD INDICATORS
+
+total_kev <- nrow(analysis_data)
+
+total_epss <- nrow(epss_clean)
+
+total_cwe <- nrow(cwe_clean)
+
+total_scored <- nrow(scored_data)
+
+known_ransomware <- sum(
+  analysis_data$ransomware == "Known"
+)
+
+unknown_ransomware <- sum(
+  analysis_data$ransomware == "Unknown"
+)
+
+known_share <- known_ransomware /
+  total_kev
+
+epss_match_rate <- total_scored /
+  total_kev
+
+overall_median <- safe_median(
+  analysis_data$epss
+)
+
+low_epss_count <- sum(
+  analysis_data$epss < 0.10,
+  na.rm = TRUE
+)
+
+low_epss_share <- low_epss_count /
+  total_scored
+
+high_epss_count <- sum(
+  analysis_data$epss >= 0.50,
+  na.rm = TRUE
+)
+
+missing_cwe_count <- sum(
+  analysis_data$cwe_status ==
+    "Missing CWE annotation"
+)
+
+unmatched_cwe_count <- sum(
+  analysis_data$cwe_status ==
+    "Unmatched CWE identifier"
+)
+
+matched_cwe_count <- sum(
+  analysis_data$cwe_status ==
+    "Matched weakness name"
+)
+
+multiple_cwe_count <- sum(
+  analysis_data$multiple_cwe
+)
+
+cwe_coverage <- matched_cwe_count /
+  total_kev
+
+first_catalog_date <- min(
+  analysis_data$dateAdded,
+  na.rm = TRUE
+)
+
+last_catalog_date <- max(
+  analysis_data$dateAdded,
+  na.rm = TRUE
+)
+
+ransomware_counts <- analysis_data |>
+  count(ransomware) |>
+  mutate(
+    share = n / sum(n)
+  )
+```
+
+```{r}
+#| label: q1-summary
+#| include: false
+
+
+# Q1: RANSOMWARE SUMMARY
+
+
+ransomware_summary <- ransom_data |>
+  group_by(ransomware) |>
+  summarize(
+
+    records = n(),
+
+    mean_epss = mean(epss),
+
+    median_epss = median(epss),
+
+    lower_quartile = quantile(
+      epss,
+      0.25
+    ),
+
+    upper_quartile = quantile(
+      epss,
+      0.75
+    ),
+
+    iqr = IQR(epss),
+
+    standard_deviation = sd(epss),
+
+    minimum = min(epss),
+
+    maximum = max(epss),
+
+    below_10 = sum(epss < 0.10),
+
+    above_90 = sum(epss >= 0.90),
+
+    .groups = "drop"
+  )
+
+known_median <- ransomware_summary |>
+  filter(ransomware == "Known") |>
+  pull(median_epss)
+
+unknown_median <- ransomware_summary |>
+  filter(ransomware == "Unknown") |>
+  pull(median_epss)
+
+median_difference <- known_median -
+  unknown_median
+
+q1_direction <- case_when(
+  median_difference > 0 ~ "higher",
+  median_difference < 0 ~ "lower",
+  TRUE ~ "equal"
+)
+
+known_low <- ransom_data |>
+  filter(
+    ransomware == "Known",
+    epss < 0.10
+  ) |>
+  arrange(epss)
+
+unknown_high <- ransom_data |>
+  filter(
+    ransomware == "Unknown",
+    epss >= 0.90
+  ) |>
+  arrange(desc(epss))
+```
+
+```{r}
+#| label: q2-summary
+#| include: false
+
+
+# Q2: SOFTWARE WEAKNESS SUMMARY
+
+weakness_summary <- analysis_data |>
+  filter(
+    cwe_status == "Matched weakness name"
+  ) |>
+  group_by(
+    cwe_key,
+    weakness_name
+  ) |>
+  summarize(
+
+    records = n(),
+
+    scored_records = sum(
+      !is.na(epss)
+    ),
+
+    median_epss = safe_median(epss),
+
+    mean_epss = safe_mean(epss),
+
+    known_ransomware = sum(
+      ransomware == "Known"
+    ),
+
+    ransomware_share =
+      known_ransomware / records,
+
+    .groups = "drop"
+  ) |>
+  arrange(desc(records), cwe_key)
+
+top_weaknesses <- weakness_summary |>
+  slice_head(n = 12)
+
+most_common_weakness <- weakness_summary |>
+  slice_head(n = 1)
+
+eligible_weaknesses <- weakness_summary |>
+  filter(
+    scored_records >= 10,
+    !is.na(median_epss)
+  )
+
+highest_weakness <- eligible_weaknesses |>
+  arrange(
+    desc(median_epss),
+    desc(scored_records)
+  ) |>
+  slice_head(n = 1)
+
+weakness_same_rank <- ifelse(
+  most_common_weakness$cwe_key ==
+    highest_weakness$cwe_key,
+
+  "the same category",
+
+  "different categories"
+)
+
+weakness_correlation <- cor(
+  eligible_weaknesses$records,
+  eligible_weaknesses$median_epss,
+  method = "spearman"
+)
+```
+
+```{r}
+#| label: all-cwe-analysis
+#| include: false
+
+
+# ALL-CWE SENSITIVITY ANALYSIS
+
+
+all_cwe_data <- analysis_data |>
+  select(
+    cveID,
+    cwes,
+    epss,
+    ransomware
+  ) |>
+  mutate(
+    cwe_key = str_extract_all(
+      replace_na(cwes, ""),
+      "CWE-[0-9]+"
+    )
+  ) |>
+  unnest_longer(cwe_key) |>
+  filter(!is.na(cwe_key)) |>
+  distinct(
+    cveID,
+    cwe_key,
+    .keep_all = TRUE
+  ) |>
+  left_join(
+    cwe_clean |>
+      select(
+        cwe_key,
+        weakness_name
+      ),
+
+    by = "cwe_key"
+  ) |>
+  filter(!is.na(weakness_name))
+
+all_cwe_summary <- all_cwe_data |>
+  group_by(
+    cwe_key,
+    weakness_name
+  ) |>
+  summarize(
+
+    all_annotation_records =
+      n_distinct(cveID),
+
+    all_annotation_median =
+      safe_median(epss),
+
+    .groups = "drop"
+  )
+
+cwe_comparison <- weakness_summary |>
+  select(
+    cwe_key,
+    first_annotation_records = records
+  ) |>
+  full_join(
+    all_cwe_summary,
+
+    by = "cwe_key"
+  ) |>
+  mutate(
+
+    first_annotation_records = replace_na(
+      first_annotation_records,
+      0L
+    ),
+
+    all_annotation_records = replace_na(
+      all_annotation_records,
+      0L
+    ),
+
+    additional_records =
+      all_annotation_records -
+      first_annotation_records
+  ) |>
+  arrange(
+    desc(additional_records)
+  )
+```
+
+```{r}
+#| label: q3-summary
+#| include: false
+
+
+# Q3: TEMPORAL COHORT SUMMARY
+
+
+yearly_summary <- analysis_data |>
+  filter(!is.na(added_year)) |>
+  group_by(added_year) |>
+  summarize(
+
+    records = n(),
+
+    scored_records = sum(
+      !is.na(epss)
+    ),
+
+    median_epss = safe_median(epss),
+
+    mean_epss = safe_mean(epss),
+
+    known_ransomware = sum(
+      ransomware == "Known"
+    ),
+
+    ransomware_share =
+      known_ransomware / records,
+
+    median_remediation_days =
+      safe_median(
+        valid_remediation_days
+      ),
+
+    .groups = "drop"
+  ) |>
+  arrange(added_year) |>
+  mutate(
+    cumulative_records = cumsum(records)
+  )
+
+highest_year <- yearly_summary |>
+  filter(!is.na(median_epss)) |>
+  arrange(desc(median_epss)) |>
+  slice_head(n = 1)
+
+lowest_year <- yearly_summary |>
+  filter(!is.na(median_epss)) |>
+  arrange(median_epss) |>
+  slice_head(n = 1)
+
+largest_year <- yearly_summary |>
+  arrange(desc(records)) |>
+  slice_head(n = 1)
+
+monthly_summary <- analysis_data |>
+  filter(!is.na(added_month)) |>
+  count(
+    added_month,
+    name = "records"
+  ) |>
+  complete(
+    added_month = seq(
+      min(added_month),
+      max(added_month),
+      by = "month"
+    ),
+
+    fill = list(records = 0)
+  ) |>
+  arrange(added_month) |>
+  mutate(
+    added_year = as.integer(
+      format(added_month, "%Y")
+    ),
+
+    month_number = as.integer(
+      format(added_month, "%m")
+    ),
+
+    cumulative_records = cumsum(records)
+  )
+
+earliest_year <- min(
+  yearly_summary$added_year
+)
+
+older_high <- scored_data |>
+  filter(
+    added_year == earliest_year,
+    epss >= 0.90
+  ) |>
+  arrange(desc(epss))
+
+remediation_data <- analysis_data |>
+  filter(
+    !is.na(valid_remediation_days)
+  )
+
+invalid_remediation <- sum(
+  analysis_data$remediation_days < 0,
+  na.rm = TRUE
+)
+```
+
+```{r}
+#| label: broader-epss-comparison
+#| include: false
+
+
+# KEV VS NON-KEV COMPARISON
+
+epss_population <- epss_clean |>
+  mutate(
+
+    membership = if_else(
+      cve %in% cisa_clean$cveID,
+      "Included in KEV snapshot",
+      "Not included in KEV snapshot"
+    )
+  ) |>
+  filter(!is.na(epss))
+
+population_summary <- epss_population |>
+  group_by(membership) |>
+  summarize(
+
+    records = n(),
+
+    median_epss = median(epss),
+
+    mean_epss = mean(epss),
+
+    above_50 = mean(epss >= 0.50),
+
+    above_90 = mean(epss >= 0.90),
+
+    .groups = "drop"
+  )
+```
+
+```{r}
+#| label: missing-classification-analysis
+#| include: false
+
+
+# MISSING CLASSIFICATION COMPARISON
+
+missing_summary <- analysis_data |>
+  group_by(cwe_status) |>
+  summarize(
+
+    records = n(),
+
+    scored_records = sum(
+      !is.na(epss)
+    ),
+
+    median_epss = safe_median(epss),
+
+    known_ransomware = sum(
+      ransomware == "Known"
+    ),
+
+    ransomware_share =
+      known_ransomware / records,
+
+    .groups = "drop"
+  )
+```
+
+
+# Introduction
+
+## Row {height="150px"}
+
+```{r}
+#| content: valuebox
+#| title: "Known Exploited Vulnerabilities"
+#| echo: false
+
+list(
+  icon = "shield-check",
+  color = "primary",
+  value = num(total_kev)
+)
+```
+
+```{r}
+#| content: valuebox
+#| title: "Confirmed Ransomware Associations"
+#| echo: false
+
+list(
+  icon = "lock",
+  color = "danger",
+  value = num(known_ransomware)
+)
+```
+
+```{r}
+#| content: valuebox
+#| title: "EPSS Source Records"
+#| echo: false
+
+list(
+  icon = "database",
+  color = "info",
+  value = num(total_epss)
+)
+```
+
+```{r}
+#| content: valuebox
+#| title: "KEV–EPSS Score Coverage"
+#| echo: false
+
+list(
+  icon = "link-45deg",
+  color = "success",
+  value = pct(epss_match_rate)
+)
+```
+
+
+## Row {height="620px"}
+
+### Column {width="65%"}
+
+::: {.card title="Introduction and Research Motivation"}
+
+### Why are some cybersecurity vulnerabilities considered more urgent than others?
+
+I chose cybersecurity as my research topic because it connects several areas that interest me, including technology, informatics, data analysis, human safety, and decision making.  What interests me is that identifying a vulnerability is only the start of the problem. more difficult question is understanding which vulnerabilities deserve greater attention and what information can help people make that decision.
+
+My interest developed through concepts I learned in INFO 201, especially data exploration, dataset integration, statistical summaries, and information visualization. Rather than focusing on a particular cybersecurity incident, I wanted to investigate a broader problem: whether different forms of cybersecurity  provide complementary information. Before starting this project, I generally expected previously exploited vulnerabilities to have high probabilities of future exploitation.  I wanted to investigate these expectations using actual data rather than relying entirely on intuition.
+
+Vulnerability management is also a practical resource allocation problem. Organizations must balance security concerns with operational requirements, software dependencies, maintenance schedules, and limited resources. The [NIST Guide to Enterprise Patch Management Planning](https://csrc.nist.gov/pubs/sp/800/40/r4/final) provides relevant background by treating patch management as an important part of organizational risk management and preventive maintenance. This context helps explain why understanding multiple vulnerability indicators is more useful than simply counting vulnerabilities.
+
+To investigate this topic, I combine the [CISA Known Exploited Vulnerabilities catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog), the [FIRST Exploit Prediction Scoring System](https://www.first.org/epss/), and the [MITRE Common Weakness Enumeration](https://cwe.mitre.org/data/downloads.html). These sources provide different perspectives: documented exploitation, estimated future exploitation probability, and underlying software weaknesses. I use their shared identifiers to investigate relationships that would be difficult to examine using any one source independently.
+
+My objective is to create an accessible research dashboard that helps readers understand these relationships without overstating what the data can establish. I see that exploitation probability is not same as technical severity or organization-specific risk, and that documented cybersecurity information may be affected by reporting practices, incomplete classifications, and selection bias. I therefore approach this project as descriptive data analysis rather than an attempt to develop an automated cybersecurity decision making system.
+
+:::
+
+### Column {width="35%"}
+
+```{r}
+#| title: "The Three Perspectives of My Research"
+#| echo: false
+#| fig-alt: "Three connected cybersecurity information sources representing observed exploitation, predicted exploitation probability, and technical software weaknesses."
+
+ggplot() +
+
+  annotate(
+    "rect",
+
+    xmin = 0.5,
+    xmax = 9.5,
+    ymin = 7.1,
+    ymax = 9.1,
+
+    fill = "lightslategray"
+  ) +
+
+  annotate(
+    "text",
+    x = 5,
+    y = 8.35,
+
+    label = "CISA KEV",
+    fontface = "bold",
+    size = 6,
+    color = navy
+  ) +
+
+  annotate(
+    "text",
+    x = 5,
+    y = 7.65,
+
+    label = "What has already been exploited?",
+    size = 3.5,
+    color = navy
+  ) +
+
+  annotate(
+    "rect",
+
+    xmin = 0.5,
+    xmax = 9.5,
+    ymin = 4.0,
+    ymax = 6.0,
+
+    fill = "darkblue"
+  ) +
+
+  annotate(
+    "text",
+
+    x = 5,
+    y = 5.25,
+
+    label = "FIRST EPSS",
+
+    fontface = "bold",
+    size = 6,
+    color = teal
+  ) +
+
+  annotate(
+    "text",
+
+    x = 5,
+    y = 4.55,
+
+    label = "What is the predicted likelihood?",
+    size = 3.5,
+    color = charcoal
+  ) +
+
+  annotate(
+    "rect",
+
+    xmin = 0.5,
+    xmax = 9.5,
+    ymin = 0.9,
+    ymax = 2.9,
+
+    fill = "red"
+  ) +
+
+  annotate(
+    "text",
+
+    x = 5,
+    y = 2.15,
+
+    label = "MITRE CWE",
+
+    fontface = "bold",
+    size = 6,
+    color = orange
+  ) +
+
+  annotate(
+    "text",
+
+    x = 5,
+    y = 1.45,
+
+    label = "What technical weakness is involved?",
+    size = 3.5,
+    color = charcoal
+  ) +
+
+  annotate(
+    "segment",
+
+    x = c(5, 5),
+    xend = c(5, 5),
+
+    y = c(7.1, 4.0),
+    yend = c(6.05, 2.95),
+
+    arrow = grid::arrow(
+      length = grid::unit(
+        0.15,
+        "inches"
+      )
+    ),
+
+    color = gray
+  ) +
+
+  xlim(0, 10) +
+
+  ylim(0, 10) +
+
+  theme_void()
+```
+
+
+## Row {height="340px"}
+
+::: {.card title="Research Question 1 — Ransomware and EPSS"}
+
+**Do known exploited vulnerabilities with confirmed ransomware association have higher EPSS probabilities than vulnerabilities whose ransomware association is unknown?**
+
+I am interested in whether documented ransomware involvement provides useful context when interpreting predicted exploitation probabilities. My initial expectation is that vulnerabilities with ransomware may exhibit higher EPSS probabilities because they have documented relevance to ransomware activity.
+However, historical involvement does not guarantee continued exploitation. I investigate the complete distributions, differences in medians, variability, and proportions exceeding several probability thresholds. I also examine exceptions that challenge my initial expectation.
+
+:::
+
+::: {.card title="Research Question 2 — Software Weaknesses"}
+
+**Among software weakness categories represented in the KEV catalog, which categories have the highest predicted exploitation probabilities, and are they also the most frequently represented?**
+
+I want to understand the technical patterns in individual vulnerabilities rather than focusing exclusively on CVE identifiers. CWE classifications lets me to connect different vulnerabilities through shared software weaknesses.
+I examine the connection between weakness frequency and median EPSS, compare ransomware associations across weakness categories, and investigate whether retaining every recorded CWE annotation changes the results obtained using only the first identifier.
+
+:::
+
+::: {.card title="Research Question 3 — Temporal Cohorts"}
+
+**How do EPSS probabilities differ according to the year vulnerabilities were added to the CISA KEV catalog?**
+
+I want to understand whether vulnerabilities added during earlier periods continue to show substantial predicted exploitation probabilities.
+I compare yearly cohorts using the same EPSS snapshot and investigate annual additions, monthly catalog patterns, ransomware proportions, and remediation windows. This allows me to check temporal differences while distinguishing catalog addition dates from actual exploitation dates and historical EPSS measurements.
+
+:::
+
+
+## Row {height="400px"}
+
+```{r}
+#| title: "Documented Ransomware Association"
+#| fig-alt: "Interactive donut chart showing the proportions of vulnerabilities with known, unknown, or missing ransomware association."
+
+# I use a donut chart to communicate the composition
+# of the primary vulnerability population.
+
+plot_ly(
+  ransomware_counts,
+
+  labels = ~ransomware,
+
+  values = ~n,
+
+  type = "pie",
+
+  hole = 0.62,
+
+  textinfo = "percent",
+
+  sort = FALSE,
+
+  marker = list(
+    colors = unname(
+      ransom_colors[
+        as.character(
+          ransomware_counts$ransomware
+        )
+      ]
+    )
+  ),
+
+  hovertemplate = paste(
+    "%{label}",
+    "<br>Vulnerabilities: %{value:,}",
+    "<br>Share: %{percent}",
+    "<extra></extra>"
+  )
+) |>
+
+  layout(
+    annotations = list(
+      list(
+        text = num(total_kev),
+
+        x = 0.5,
+        y = 0.5,
+
+        showarrow = FALSE,
+
+        font = list(
+          size = 25
+        )
+      )
+    )
+  ) |>
+
+  plotly_style()
+```
+
+
+
+## Row {height="350px"}
+
+::: {.card title="Understanding the Terminology"}
+
+| Term | Meaning |
+|---|---|
+| Vulnerability | A specific security flaw that could potentially be exploited. |
+| Weakness | An underlying insecure design, implementation, or technical condition. |
+| CVE | A standardized identifier for an individual vulnerability. |
+| CWE | A classification of underlying software or hardware weaknesses. |
+| KEV | A catalog of vulnerabilities with documented exploitation evidence. |
+| EPSS | An estimated probability of exploitation activity during the next 30 days. |
+| Percentile | A vulnerability's relative position among EPSS scores. |
+| CVSS | A framework for assessing technical vulnerability severity. |
+| Risk | A broader concept involving likelihood, impact, exposure, and context. |
+
+:::
+
+
+# Data Context
+
+## Row {height="500px"}
+
+::: {.card title="Dataset 1 — CISA KEV"}
+
+### Observed exploitation evidence
+
+The Cybersecurity and Infrastructure Security Agency is a United States government agency that maintains the Known Exploited Vulnerabilities catalog. I selected this source because it focuses on vulnerabilities associated with documented real-world exploitation rather than merely theoretical security concerns.
+My downloaded CISA dataset contains **`r num(nrow(cisa))` records** and **`r ncol(cisa)` variables**. Each observation represents an individual vulnerability identified through a standardized CVE identifier. The variables include the affected vendor, software product, catalog addition date, remediation deadline, ransomware association, and CWE annotations.
+The catalog addition dates in my downloaded file range from **`r format(first_catalog_date, "%B %d, %Y")`** to **`r format(last_catalog_date, "%B %d, %Y")`**.
+
+CISA is a United States agency, but the affected software and vulnerabilities are not necessarily restricted to the United States. The dataset does not contain the geographical locations of affected systems or organizations.
+
+The main strength of this dataset is its focus on confirmed exploitation evidence. Its main limitation is that it cannot represent every exploitation event or vulnerability. Exploitation that has not been detected, reported, or included in the catalog may be absent.
+
+[Original publicly available dataset](https://www.cisa.gov/known-exploited-vulnerabilities-catalog)
+
+:::
+
+::: {.card title="Dataset 2 — FIRST EPSS"}
+
+### Predicted exploitation probability
+
+The Forum of Incident Response and Security Teams maintains the Exploit Prediction Scoring System. I selected EPSS because it provides a quantitative perspective that complements CISA's documented exploitation information.
+My downloaded EPSS file contains **`r num(nrow(epss))` vulnerability records** and **`r ncol(epss)` variables**. Each observation represents a vulnerability with a CVE identifier, an estimated exploitation probability, and a corresponding percentile ranking.
+The file represents the **`r format(epss_snapshot, "%B %d, %Y")`** snapshot. The EPSS probability estimates the likelihood of exploitation activity involving a vulnerability within the following 30 days. The percentile describes the vulnerability's relative ranking among scored vulnerabilities.
+Unlike the CISA catalog, this dataset includes a much broader population of scored vulnerabilities. This allows me to compare KEV-listed vulnerabilities with vulnerabilities outside my downloaded KEV snapshot.
+However, EPSS measurements are model-generated estimates rather than observed future exploitation outcomes. Their values can change as new information becomes available.
+I also recognize that EPSS does not directly measure technical severity, financial damage, or the probability that an individual organization will be compromised.
+
+[Original publicly available dataset](https://www.first.org/epss/data_stats)
+
+:::
+
+::: {.card title="Dataset 3 — MITRE CWE"}
+
+### Underlying technical weaknesses
+
+MITRE maintains the Common Weakness Enumeration classification system. CWE provides standardized categories describing software and hardware weaknesses that can contribute to cybersecurity vulnerabilities.
+My downloaded CWE file contains **`r num(nrow(cwe))` original records**. After retaining valid CWE identifiers, my prepared classification dictionary contains **`r num(nrow(cwe_clean))` records**.
+Each observation represents a weakness classification rather than an individual vulnerability or cybersecurity incident. The original dataset contains weakness identifiers, names, descriptions, and other classification information.
+I primarily use the identifier, weakness name, and weakness description. These variables allow me to make the CISA annotations more understandable and investigate recurring technical patterns across vulnerabilities.
+I collected this file during my Fall 2026 research process. 
+A limitation is that some CISA vulnerability records contain missing, unmatched, or multiple CWE annotations. Therefore, the MITRE dictionary cannot provide complete technical information for every vulnerability in my analytical population.
+
+[Original publicly available dataset](https://cwe.mitre.org/data/downloads.html)
+
+:::
+
+
+## Row {height="550px"}
+
+::: {.card title="Data Dictionary"}
+
+| Variable | Source | Description | Analytical purpose |
+|---|---|---|---|
+| `cveID` | CISA | Individual vulnerability identifier | Primary join key |
+| `vendorProject` | CISA | Affected vendor or project | Vendor comparisons |
+| `product` | CISA | Affected software product | Product-level exploration |
+| `dateAdded` | CISA | Date added to KEV | Temporal analysis |
+| `dueDate` | CISA | Assigned remediation deadline | Remediation windows |
+| `knownRansomwareCampaignUse` | CISA | Documented ransomware association | Group comparisons |
+| `cwes` | CISA | Original weakness annotations | CWE extraction |
+| `cve` | FIRST | Vulnerability identifier | EPSS join key |
+| `epss` | FIRST | Estimated 30-day exploitation probability | Primary numerical outcome |
+| `percentile` | FIRST | Relative probability ranking | Interpretation and exploration |
+| `cwe_key` | Derived/MITRE | Standardized weakness identifier | Weakness classification |
+| `weakness_name` | MITRE | Human-readable weakness name | Technical interpretation |
+| `weakness_description` | MITRE | Description of a weakness | Educational context |
+| `added_year` | Derived | Year added to KEV | Cohort comparisons |
+| `added_month` | Derived | Month added to KEV | Monthly patterns |
+| `epss_category` | Derived | Exploratory probability category | Composition comparisons |
+| `cwe_status` | Derived | Classification availability | Missing-data investigation |
+| `remediation_days` | Derived | Days between addition and deadline | Deadline analysis |
+
+:::
+
+# Methodology
+
+## Row {height="250px"}
+
+::: {.card title="My Data Preparation Approach"}
+
+Before creating visualizations, I wanted to ensure that my datasets could be integrated without unintentionally changing the primary vulnerability population. The most challenging aspect of preparation was working with independently maintained sources that contained different column names, file structures, and classification formats.
+
+I therefore organized my preparation process around four objectives: preserving data integrity, validating shared identifiers, documenting incomplete information, and creating variables that support my research questions. The following sections show the R code used to reconstruct my analytical dataset directly from the three original CSV files. None of the displayed statistics depend on manually entering findings from my previous report.
+
+:::
+
+
+## Row {.tabset height="480px"}
+
+### Packages and Design
+
+I use tidyverse for data preparation and visualization, Plotly for browser-based interaction, scales for readable numerical formatting, and knitr for tables and Quarto execution.
+
+```{r}
+#| ref.label: setup
+#| eval: false
+#| include: true
+#| echo: true
+```
+
+### Original CSV Files
+
+I load the three sources independently. The EPSS file contains metadata lines beginning with a comment symbol, while the CWE file requires special handling because its header and data rows have different structures.
+
+```{r}
+#| ref.label: import-data
+#| eval: false
+#| include: true
+#| echo: true
+```
+
+### Validation
+
+I check required variables, duplicate identifiers, missing identifiers, and probability ranges. Duplicate join keys could multiply observations and distort statistical results.
+
+```{r}
+#| ref.label: validate-original-data
+#| eval: false
+#| include: true
+#| echo: true
+```
+
+### Cleaning
+
+I standardize identifiers and convert dates into date objects. These transformations are necessary because character strings cannot reliably support date calculations or consistent matching.
+
+```{r}
+#| ref.label: clean-original-data
+#| eval: false
+#| include: true
+#| echo: true
+```
+
+### Joining CISA and EPSS
+
+I select a left join because CISA defines my primary population. An inner join could silently remove vulnerabilities that lack corresponding EPSS records.
+
+```{r}
+#| ref.label: join-cisa-epss
+#| eval: false
+#| include: true
+#| echo: true
+```
+
+### Adding MITRE CWE
+
+I extract the first recognizable CWE identifier to preserve one observation per vulnerability. I later compare this approach with all recorded annotations.
+
+```{r}
+#| ref.label: join-cwe
+#| eval: false
+#| include: true
+#| echo: true
+```
+
+### Analytical Variables
+
+I create additional variables to compare probability categories, ransomware associations, classification availability, dates, and assigned remediation windows.
+
+```{r}
+#| ref.label: analytical-variables
+#| eval: false
+#| include: true
+#| echo: true
+```
+
+
+## Row {height="400px"}
+
+```{r}
+#| title: "Data Quality Validation"
+
+# These checks identify problems that could
+# affect the reliability of my analysis.
+
+quality_checks <- tibble(
+
+  Check = c(
+    "Duplicate CISA identifiers",
+    "Duplicate EPSS identifiers",
+    "Missing CISA identifiers",
+    "Missing EPSS identifiers",
+    "Invalid EPSS probabilities",
+    "Invalid EPSS percentiles",
+    "Missing source EPSS probabilities",
+    "Missing KEV addition dates",
+    "Negative remediation windows"
+  ),
+
+  Count = c(
+    duplicate_cisa,
+    duplicate_epss,
+    sum(is.na(cisa$cveID)),
+    sum(is.na(epss$cve)),
+    invalid_epss,
+    invalid_percentile,
+    sum(is.na(epss$epss)),
+    sum(is.na(analysis_data$dateAdded)),
+    invalid_remediation
+  )
+)
+
+kable(
+  quality_checks,
+  align = c("l", "r")
+)
+```
+
+```{r}
+#| title: "Join Validation Results"
+
+# I compare counts before and after each join
+# to ensure the primary population is preserved.
+
+join_validation <- tibble(
+
+  Measurement = c(
+    "Original CISA observations",
+    "Original EPSS observations",
+    "Prepared MITRE classifications",
+    "Rows after CISA–EPSS join",
+    "Rows after MITRE join",
+    "Available EPSS scores",
+    "Missing EPSS scores",
+    "Matched weakness names",
+    "Missing CWE annotations",
+    "Unmatched CWE identifiers"
+  ),
+
+  Records = c(
+    nrow(cisa),
+    nrow(epss),
+    nrow(cwe_clean),
+    nrow(joined_data),
+    nrow(combined_data),
+    total_scored,
+    total_kev - total_scored,
+    matched_cwe_count,
+    missing_cwe_count,
+    unmatched_cwe_count
+  )
+)
+
+join_validation |>
+  mutate(
+    Records = num(Records)
+  ) |>
+  kable()
+```
+
+
+## Row {height="390px"}
+
+```{r}
+#| title: "Coverage of Supplementary Information"
+#| fig-alt: "Horizontal bars showing the proportions of KEV records with EPSS scores, original CWE annotations, and matched weakness descriptions."
+
+coverage_data <- tibble(
+
+  indicator = c(
+    "EPSS score available",
+    "CWE annotation available",
+    "Matched weakness name"
+  ),
+
+  available = c(
+    total_scored,
+
+    total_kev - missing_cwe_count,
+
+    matched_cwe_count
+  )
+) |>
+  mutate(
+
+    coverage = available / total_kev,
+
+    tooltip = paste0(
+      indicator,
+      "<br>Records: ",
+      num(available),
+      "<br>Coverage: ",
+      pct(coverage)
+    )
+  )
+
+p <- ggplot(
+  coverage_data,
+
+  aes(
+    x = coverage,
+    y = reorder(indicator, coverage),
+    text = tooltip
+  )
+) +
+
+  geom_col(
+    aes(x = 1),
+    fill = light_gray,
+    width = 0.55
+  ) +
+
+  geom_col(
+    fill = teal,
+    width = 0.55
+  ) +
+
+  geom_text(
+    aes(label = pct(coverage)),
+    hjust = -0.1,
+    fontface = "bold"
+  ) +
+
+  scale_x_continuous(
+    limits = c(0, 1.17),
+    labels = label_percent()
+  ) +
+
+  labs(
+    title = "How complete is my combined dataset?",
+    x = "Share of primary KEV records",
+    y = NULL
+  ) +
+
+  theme_research()
+
+interactive_chart(p)
+```
+
+::: {.card title="Interpreting Data Completeness"}
+
+The CISA–EPSS integration produces **`r num(nrow(joined_data))` observations**, while the additional MITRE integration produces **`r num(nrow(combined_data))` observations**.
+The proportion of KEV records with available EPSS scores is **`r pct(epss_match_rate)`**. The proportion with matched weakness names is **`r pct(cwe_coverage)`**.
+I distinguish records with missing CWE annotations from records that have annotations but do not match my downloaded MITRE dictionary. These situations represent different forms of incomplete information.
+A successful join shows that identifiers can be connected consistently. However, it does not establish that predictions are accurate, classifications are complete, or the resulting population is representative of all cybersecurity vulnerabilities.
+
+:::
+
+
+## Row {height="320px"}
+
+::: {.card title="Probability Categories"}
+
+I use three descriptive probability categories to support comparisons across ransomware groups, software weaknesses, and temporal cohorts.
+
+| Probability category | Definition |
+|---|---|
+| Below 10% | EPSS probability less than 0.10 |
+| 10% to below 50% | EPSS probability from 0.10 to less than 0.50 |
+| 50% or higher | EPSS probability at least 0.50 |
+
+These are analytical thresholds I selected for this project. They are not official FIRST risk classifications.
+Categorization improves the readability of composition charts, but it also simplifies continuous numerical information. I therefore retain the original EPSS values and compare several alternative thresholds.
+
+:::
+
+::: {.card title="Handling Missing Information"}
+
+I use explicit classification labels instead of replacing unknown numerical values with zero.
+For example, unavailable weakness names are labeled as unclassified or unmatched. Missing EPSS scores remain missing because an unavailable prediction is not equivalent to a zero probability of exploitation.
+The original ransomware association field is also preserved. A recorded unknown association is distinct from a confirmed absence of ransomware involvement.
+These transformations allow me to maintain the analytical population while communicating the uncertainty associated with incomplete records.
+
+:::
+
+
+# Q1: Ransomware
+
+## Row {height="340px"}
+
+::: {.card title="Research Question 1 — Background and Analytical Motivation"}
+
+**Do known exploited vulnerabilities with confirmed ransomware association have higher EPSS probabilities than vulnerabilities whose ransomware association is unknown?**
+
+Ransomware is particularly important to my research because it illustrates how technical vulnerabilities can be associated with broader operational, financial, and human consequences. My initial expectation was that vulnerabilities with documented ransomware involvement might exhibit higher predicted exploitation probabilities because they have already been associated with this type of malicious activity.
+However, I recognize that ransomware association and future exploitation probability represent different measurements. A vulnerability may have documented ransomware involvement but receive a relatively low EPSS score in a later snapshot. Conversely, a vulnerability with unknown ransomware association may receive a very high score.
+To investigate these relationships, I compare group medians, means, quartiles, interquartile ranges, probability distributions, and proportions exceeding selected thresholds. I also identify unusual observations that challenge a simple interpretation of the group-level statistics.
+The purpose of this analysis is not to predict ransomware activity or establish that ransomware association causes higher EPSS scores. Instead, I examine whether the two recorded ransomware association groups display meaningfully different descriptive patterns.
+
+:::
+
+
+## Row {height="145px"}
+
+```{r}
+#| content: valuebox
+#| title: "Known Association — Median EPSS"
+#| echo: false
+
+list(
+  icon = "lock",
+  color = "red",
+  value = pct(known_median)
+)
+```
+
+```{r}
+#| content: valuebox
+#| title: "Unknown Association — Median EPSS"
+#| echo: false
+
+list(
+  icon = "question-circle",
+  color = "primary",
+  value = pct(unknown_median)
+)
+```
+
+```{r}
+#| content: valuebox
+#| title: "Median Difference"
+#| echo: false
+
+list(
+  icon = "bar-chart",
+  color = "secondary",
+
+  value = paste0(
+    round(
+      median_difference * 100,
+      2
+    ),
+    " pp"
+  )
+)
+```
+
+
+
+## Row {height="430px"}
+
+```{r}
+#| title: "Cumulative Probability Distributions"
+#| fig-alt: "Interactive cumulative distribution curves showing the share of vulnerabilities at or below each EPSS probability for both ransomware groups."
+
+# An ECDF allows me to compare the percentage
+# of observations at or below any selected score.
+
+ecdf_data <- ransom_data |>
+  group_by(ransomware) |>
+  arrange(epss, .by_group = TRUE) |>
+  mutate(
+
+    cumulative_share = row_number() / n(),
+
+    tooltip = paste0(
+      "Association: ",
+      ransomware,
+      "<br>EPSS: ",
+      pct(epss),
+      "<br>Cumulative share: ",
+      pct(cumulative_share)
+    )
+  ) |>
+  ungroup()
+
+p <- ggplot(
+  ecdf_data,
+
+  aes(
+    x = epss,
+    y = cumulative_share,
+    color = ransomware,
+    text = tooltip
+  )
+) +
+
+  geom_step(
+    linewidth = 1.1
+  ) +
+
+  scale_color_manual(
+    values = ransom_colors
+  ) +
+
+  scale_x_continuous(
+    labels = label_percent()
+  ) +
+
+  scale_y_continuous(
+    labels = label_percent()
+  ) +
+
+  labs(
+    title = "Comparing the complete probability distributions",
+
+    subtitle = "Cumulative share at or below each probability",
+
+    x = "EPSS probability",
+
+    y = "Cumulative share",
+
+    color = "Ransomware association"
+  ) +
+
+  theme_research()
+
+interactive_chart(p)
+```
+
+```{r}
+#| title: "Probability Category Composition"
+#| fig-alt: "Proportional stacked bars comparing the low, intermediate, and higher EPSS probability categories within each ransomware association group."
+
+category_summary <- ransom_data |>
+  count(
+    ransomware,
+    epss_category
+  ) |>
+  group_by(ransomware) |>
+  mutate(
+
+    proportion = n / sum(n),
+
+    tooltip = paste0(
+      "Association: ",
+      ransomware,
+      "<br>Category: ",
+      epss_category,
+      "<br>Records: ",
+      n,
+      "<br>Within-group share: ",
+      pct(proportion)
+    )
+  ) |>
+  ungroup()
+
+p <- ggplot(
+  category_summary,
+
+  aes(
+    x = ransomware,
+    y = proportion,
+    fill = epss_category,
+    text = tooltip
+  )
+) +
+
+  geom_col(
+    width = 0.65
+  ) +
+
+  geom_text(
+
+    aes(
+      label = if_else(
+        proportion > 0.05,
+        pct(proportion),
+        ""
+      )
+    ),
+
+    position = position_stack(
+      vjust = 0.5
+    ),
+
+    color = charcoal,
+
+    fontface = "bold"
+  ) +
+
+  scale_fill_manual(
+    values = risk_colors
+  ) +
+
+  scale_y_continuous(
+    labels = label_percent()
+  ) +
+
+  labs(
+    title = "Probability composition by association",
+
+    x = "Ransomware association",
+
+    y = "Share of scored vulnerabilities",
+
+    fill = "Probability category"
+  ) +
+
+  theme_research()
+
+interactive_chart(p)
+```
+
+
+## Row {height="430px"}
+
+```{r}
+#| title: "Interactive Probability Threshold Explorer"
+#| fig-alt: "Interactive bars showing the share of each ransomware association group at or above a user-selected EPSS threshold."
+
+# Different thresholds may change the apparent
+# magnitude of the difference between groups.
+
+thresholds <- c(
+  0.10,
+  0.25,
+  0.50,
+  0.75,
+  0.80,
+  0.90,
+  0.95
+)
+
+threshold_summary <- map_dfr(
+  thresholds,
+
+  function(t) {
+
+    ransom_data |>
+
+      group_by(ransomware) |>
+
+      summarize(
+
+        threshold = t,
+
+        records_above = sum(
+          epss >= t
+        ),
+
+        total = n(),
+
+        proportion =
+          records_above / total,
+
+        .groups = "drop"
+      )
+  }
+)
+
+threshold_plot <- plot_ly()
+
+for (i in seq_along(thresholds)) {
+
+  selected <- threshold_summary |>
+    filter(
+      threshold == thresholds[i]
+    )
+
+  threshold_plot <- threshold_plot |>
+    add_bars(
+
+      x = selected$ransomware,
+
+      y = selected$proportion,
+
+      text = paste0(
+        pct(selected$proportion),
+        "<br>",
+        selected$records_above,
+        " records"
+      ),
+
+      textposition = "auto",
+
+      name = pct(thresholds[i]),
+
+      visible = i == 3,
+
+      marker = list(
+
+        color = unname(
+          ransom_colors[
+            as.character(
+              selected$ransomware
+            )
+          ]
+        )
+      ),
+
+      hoverinfo = "x+text"
+    )
+}
+
+threshold_steps <- lapply(
+  seq_along(thresholds),
+
+  function(i) {
+
+    visibility <- rep(
+      FALSE,
+      length(thresholds)
+    )
+
+    visibility[i] <- TRUE
+
+    list(
+
+      label = pct(thresholds[i]),
+
+      method = "update",
+
+      args = list(
+
+        list(
+          visible = visibility
+        ),
+
+        list(
+          title = paste(
+            "Share at or above",
+            pct(thresholds[i]),
+            "EPSS"
+          )
+        )
+      )
+    )
+  }
+)
+
+threshold_plot |>
+  layout(
+
+    title = "Share at or above 50% EPSS",
+
+    showlegend = FALSE,
+
+    xaxis = list(
+      title = "Ransomware association"
+    ),
+
+    yaxis = list(
+      title = "Share meeting threshold",
+      tickformat = ".0%",
+      range = c(0, 1)
+    ),
+
+    sliders = list(
+      list(
+
+        active = 2,
+
+        currentvalue = list(
+          prefix = "Selected threshold: "
+        ),
+
+        pad = list(t = 35),
+
+        steps = threshold_steps
+      )
+    )
+  ) |>
+
+  plotly_style()
+```
+
+::: {.card title="Why Threshold Sensitivity Matters"}
+
+I do not want my conclusions to depend entirely on a single probability cutoff.
+The threshold explorer allows readers to examine the proportion of vulnerabilities in each ransomware group that meets or exceeds several different EPSS probabilities. Unlike a fixed low, medium, and high classification, this visualization changes the comparison as the viewer selects another threshold. This is useful because two groups may differ substantially at one probability cutoff but show a smaller difference at another. The thresholds are exploratory choices rather than official remediation recommendations. The visualization demonstrates how analytical decisions can influence the patterns communicated by a dashboard.
+
+:::
+
+
+## Row {height="370px"}
+
+```{r}
+#| title: "Detailed Descriptive Statistics"
+
+# Group-level summaries support precise
+# interpretation of the distribution charts.
+
+ransomware_summary |>
+  transmute(
+
+    Association = ransomware,
+
+    Records = records,
+
+    Mean = pct(mean_epss),
+
+    Median = pct(median_epss),
+
+    Q1 = pct(lower_quartile),
+
+    Q3 = pct(upper_quartile),
+
+    `IQR (pp)` = round(
+      iqr * 100,
+      2
+    ),
+
+    `SD (pp)` = round(
+      standard_deviation * 100,
+      2
+    )
+  ) |>
+
+  kable()
+```
+
+::: {.card title="Why I Compare Variability"}
+
+The arithmetic mean summarizes the average probability, while the median describes the center of the ordered distribution. The first and third quartiles identify the boundaries of the middle portion of observations. Their difference is the interquartile range. Standard deviation measures numerical dispersion around the mean. These statistics provide complementary descriptions of variability. I use several measurements because similar averages can conceal substantially different distributions. Comparing only one summary could overlook uneven probability concentrations or unusual observations.
+
+:::
+
+
+## Row {height="440px"}
+
+```{r}
+#| title: "Known Ransomware Association but Below 10% EPSS"
+
+# These observations challenge the assumption
+# that historical ransomware involvement
+# always corresponds with high current scores.
+
+known_low |>
+  select(
+    CVE = cveID,
+
+    Vendor = vendorProject,
+
+    Product = product,
+
+    EPSS = epss
+  ) |>
+
+  slice_head(n = 10) |>
+
+  mutate(
+    EPSS = pct(EPSS)
+  ) |>
+
+  kable()
+```
+
+```{r}
+#| title: "Unknown Association but At Least 90% EPSS"
+
+unknown_high |>
+  select(
+
+    CVE = cveID,
+
+    Vendor = vendorProject,
+
+    Product = product,
+
+    EPSS = epss
+  ) |>
+
+  slice_head(n = 10) |>
+
+  mutate(
+    EPSS = pct(EPSS)
+  ) |>
+
+  kable()
+```
+
+
+## Row {height="350px"}
+
+::: {.card title="Unexpected Observations"}
+
+My analysis identifies **`r num(nrow(known_low))` vulnerabilities** with confirmed ransomware association and EPSS probabilities below 10%. It also identifies **`r num(nrow(unknown_high))` vulnerabilities** with unknown ransomware association and EPSS probabilities of at least 90%.
+These observations are important because group-level summaries cannot describe every individual vulnerability. Even when groups differ in their typical probabilities, individual records may exhibit substantially different characteristics.
+Possible explanations for relatively low probabilities among previously exploited vulnerabilities include changing attacker priorities, reduced exposure, patch availability, or changes in software usage. However, these are possible explanations rather than findings established by my datasets.
+
+:::
+
+::: {.card title="Answer to Research Question 1"}
+
+Within my scored KEV population, the confirmed ransomware association group's median EPSS probability is **`r pct(known_median)`**, compared with **`r pct(unknown_median)`** for the unknown association group.
+The difference of **`r round(median_difference * 100, 2)` percentage points** provides a descriptive answer to my research question.The distribution visualizations and threshold comparisons provide additional information about how these probabilities vary across the groups. The exceptions demonstrate why ransomware association should not be interpreted as a complete substitute for predicted exploitation probability.
+I conclude that the recorded association field provides useful contextual information, while recognizing that the relationship is observational and cannot establish causation.
+
+:::
+
+
+# Q2: Software Weaknesses
+
+## Row {height="350px"}
+
+::: {.card title="Research Question 2 — Background and Analytical Motivation"}
+
+**Among software weakness categories represented in the KEV catalog, which categories have the highest predicted exploitation probabilities, and are they also the most frequently represented?**
+
+One reason I included MITRE CWE was my interest in understanding the technical patterns underlying individual vulnerabilities. A CVE identifies a specific vulnerability, whereas a CWE identifies an underlying weakness that may be shared across different products and systems.
+This distinction allows me to move beyond individual vulnerability identifiers and investigate broader technical patterns. For example, weaknesses involving input validation, access control, authentication, or memory management describe different ways that security problems can arise.
+My initial expectation was that frequently documented weaknesses might also have relatively high predicted exploitation probabilities. However, frequency and probability represent different measurements. A weakness can appear frequently in the selected catalog without having the highest median EPSS.
+I therefore compare frequency, median EPSS, ransomware association, and probability composition. I also extend my earlier methodology by comparing first-CWE classifications with all recorded CWE annotations and examining whether incomplete classifications may influence my findings.
+
+:::
+
+
+## Row {height="145px"}
+
+```{r}
+#| content: valuebox
+#| title: "Most Frequent Matched Weakness"
+#| echo: false
+
+list(
+  icon = "diagram-3",
+  color = "primary",
+
+  value = most_common_weakness$cwe_key
+)
+```
+
+```{r}
+#| content: valuebox
+#| title: "Highest Median — At Least 10 Scores"
+#| echo: false
+
+list(
+  icon = "graph-up",
+  color = "red",
+
+  value = highest_weakness$cwe_key
+)
+```
+
+```{r}
+#| content: valuebox
+#| title: "Matched Weakness Coverage"
+#| echo: false
+
+list(
+  icon = "check-circle",
+  color = "green",
+
+  value = pct(cwe_coverage)
+)
+```
+
+
+## Row {height="480px"}
+
+```{r}
+#| title: "Interactive Software Weakness Treemap"
+#| fig-alt: "Treemap in which rectangle size represents the number of vulnerabilities and color represents median EPSS probability."
+
+# The treemap communicates frequency through area
+# and predicted probability through color.
+
+plot_ly(
+  top_weaknesses,
+
+  type = "treemap",
+
+  labels = ~cwe_key,
+
+  parents = rep(
+    "",
+    nrow(top_weaknesses)
+  ),
+
+  values = ~records,
+
+  text = ~weakness_name,
+
+  customdata = ~paste0(
+    weakness_name,
+    "<br>Median EPSS: ",
+    pct(median_epss),
+    "<br>Known ransomware: ",
+    known_ransomware
+  ),
+
+  textinfo = "label+value",
+
+  marker = list(
+
+    colors = top_weaknesses$median_epss,
+
+    colorscale = list(
+      c(0, "lightblue"),
+      c(0.5, "mediumpurple"),
+      c(1, "indianred")
+    ),
+
+    cmin = 0,
+    cmax = 1,
+
+    showscale = TRUE,
+
+    colorbar = list(
+      title = "Median EPSS",
+      tickformat = ".0%"
+    )
+  ),
+
+  hovertemplate = paste(
+    "%{label}",
+    "<br>Records: %{value}",
+    "<br>%{customdata}",
+    "<extra></extra>"
+  )
+) |>
+
+  layout(
+    margin = list(
+      t = 25,
+      l = 10,
+      r = 10,
+      b = 15
+    )
+  ) |>
+
+  config(
+    displaylogo = FALSE
+  )
+```
+
+```{r}
+#| title: "Frequency Versus Median Probability"
+#| fig-alt: "Scatterplot comparing vulnerability frequency and median EPSS across classified weakness categories with at least ten available scores."
+
+# I restrict the comparison to categories
+# containing at least ten available scores.
+
+bubble_data <- eligible_weaknesses |>
+  mutate(
+
+    tooltip = paste0(
+      cwe_key,
+      "<br>",
+      weakness_name,
+      "<br>Records: ",
+      records,
+      "<br>Median EPSS: ",
+      pct(median_epss),
+      "<br>Known ransomware share: ",
+      pct(ransomware_share)
+    ),
+
+    label = if_else(
+
+      cwe_key %in% c(
+        most_common_weakness$cwe_key,
+        highest_weakness$cwe_key
+      ),
+
+      cwe_key,
+
+      ""
+    )
+  )
+
+p <- ggplot(
+  bubble_data,
+
+  aes(
+    x = records,
+    y = median_epss,
+    text = tooltip
+  )
+) +
+
+  geom_hline(
+    yintercept = overall_median,
+    linetype = "dashed",
+    color = gray
+  ) +
+
+  geom_point(
+
+    aes(
+      size = records,
+      color = ransomware_share
+    ),
+
+    alpha = 0.8
+  ) +
+
+  geom_text(
+    aes(label = label),
+    vjust = -1.5,
+    size = 3.5
+  ) +
+
+  scale_color_gradient(
+
+    low = blue,
+    high = orange,
+
+    labels = label_percent()
+  ) +
+
+  scale_size_continuous(
+    range = c(4, 13)
+  ) +
+
+  scale_y_continuous(
+    labels = label_percent(),
+    limits = c(0, 1)
+  ) +
+
+  labs(
+    title = "Does frequency correspond to probability?",
+
+    subtitle = "Weakness groups with at least 10 EPSS scores",
+
+    x = "Number of vulnerabilities",
+
+    y = "Median EPSS",
+
+    color = "Known ransomware share",
+
+    size = "Records"
+  ) +
+
+  theme_research()
+
+interactive_chart(p)
+```
+
+
+## Row {height="300px"}
+
+::: {.card title="Frequency and Probability Measure Different Things"}
+
+The most frequently represented matched weakness is **`r most_common_weakness$cwe_key` — `r most_common_weakness$weakness_name`**, with **`r num(most_common_weakness$records)` vulnerability records**.
+Among weakness groups containing at least ten available EPSS scores, the highest median probability belongs to **`r highest_weakness$cwe_key` — `r highest_weakness$weakness_name`**, with a median of **`r pct(highest_weakness$median_epss)`**.
+The most frequent category and highest-median eligible category are **`r weakness_same_rank`**.
+This comparison demonstrates why the two measurements should be examined separately. Frequency describes representation within the catalog, while median EPSS describes the typical predicted probability within a selected weakness category.
+
+:::
+
+::: {.card title="Rank Correlation"}
+
+I calculate a Spearman rank correlation to summarize the association between weakness frequency and median EPSS. The coefficient for weakness categories with at least ten available scores is **`r round(weakness_correlation, 3)`**.
+Spearman correlation measures the association between the ranks of two numerical variables. Values near positive one indicate that higher ranks in one variable tend to correspond with higher ranks in the other. Values near negative one indicate an opposite relationship. A coefficient close to zero indicates little monotonic association, although other patterns may still exist.
+I use this statistic descriptively rather than interpreting it as evidence that weakness frequency causes differences in exploitation probability.
+
+:::
+
+
+## Row {height="460px"}
+
+```{r}
+#| title: "Interactive Weakness Measurement Selector"
+#| fig-alt: "Interactive horizontal bar chart allowing users to switch between vulnerability frequency, median EPSS probability, and confirmed ransomware proportion."
+
+# One chart can display several complementary
+# measurements without repeating the entire layout.
+
+selector_data <- top_weaknesses |>
+  arrange(records)
+
+plot_ly(
+  selector_data,
+
+  y = ~cwe_key
+) |>
+
+  add_bars(
+
+    x = ~records,
+
+    name = "Vulnerability count",
+
+    orientation = "h",
+
+    marker = list(color = blue),
+
+    text = ~weakness_name,
+
+    hovertemplate = paste(
+      "%{y}",
+      "<br>%{text}",
+      "<br>Records: %{x}",
+      "<extra></extra>"
+    )
+  ) |>
+
+  add_bars(
+
+    x = ~median_epss,
+
+    name = "Median EPSS",
+
+    orientation = "h",
+
+    visible = FALSE,
+
+    marker = list(color = orange),
+
+    text = ~weakness_name,
+
+    hovertemplate = paste(
+      "%{y}",
+      "<br>%{text}",
+      "<br>Median EPSS: %{x:.1%}",
+      "<extra></extra>"
+    )
+  ) |>
+
+  add_bars(
+
+    x = ~ransomware_share,
+
+    name = "Known ransomware share",
+
+    orientation = "h",
+
+    visible = FALSE,
+
+    marker = list(color = teal),
+
+    text = ~weakness_name,
+
+    hovertemplate = paste(
+      "%{y}",
+      "<br>%{text}",
+      "<br>Known ransomware: %{x:.1%}",
+      "<extra></extra>"
+    )
+  ) |>
+
+  layout(
+
+    showlegend = FALSE,
+
+    xaxis = list(
+      title = "Vulnerability count"
+    ),
+
+    yaxis = list(
+      title = "CWE identifier",
+      categoryorder = "array",
+      categoryarray = selector_data$cwe_key
+    ),
+
+    updatemenus = list(
+
+      list(
+
+        type = "dropdown",
+
+        x = 0,
+
+        y = 1.16,
+
+        buttons = list(
+
+          list(
+
+            label = "Vulnerability count",
+
+            method = "update",
+
+            args = list(
+
+              list(
+                visible = c(
+                  TRUE,
+                  FALSE,
+                  FALSE
+                )
+              ),
+
+              list(
+
+                xaxis = list(
+                  title = "Vulnerability count",
+                  tickformat = ",d",
+                  autorange = TRUE
+                )
+              )
+            )
+          ),
+
+          list(
+
+            label = "Median EPSS",
+
+            method = "update",
+
+            args = list(
+
+              list(
+                visible = c(
+                  FALSE,
+                  TRUE,
+                  FALSE
+                )
+              ),
+
+              list(
+
+                xaxis = list(
+                  title = "Median EPSS",
+                  tickformat = ".0%",
+                  range = c(0, 1)
+                )
+              )
+            )
+          ),
+
+          list(
+
+            label = "Known ransomware share",
+
+            method = "update",
+
+            args = list(
+
+              list(
+                visible = c(
+                  FALSE,
+                  FALSE,
+                  TRUE
+                )
+              ),
+
+              list(
+
+                xaxis = list(
+                  title = "Known ransomware share",
+                  tickformat = ".0%",
+                  range = c(0, 1)
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  ) |>
+
+  plotly_style()
+```
+
+::: {.card title="Exploring Multiple Weakness Indicators"}
+
+I use the same set of commonly represented weakness categories to compare three distinct measurements. The dropdown menu allows readers to switch between vulnerability frequency, median EPSS, and the proportion of vulnerabilities with confirmed ransomware association. Keeping the categories consistent makes it easier to observe how their relative importance changes depending on the selected measurement. This interactive approach reflects the central motivation of my project: different cybersecurity indicators provide complementary rather than interchangeable information. The order is based on frequency and remains consistent when changing measurements. This helps maintain a stable comparison rather than silently changing the set of weaknesses displayed.
+
+:::
+
+
+## Row {height="460px"}
+
+```{r}
+#| title: "Software Weakness Probability Heatmap"
+#| fig-alt: "Heatmap showing the percentage of scored vulnerabilities in each EPSS probability category for the ten most frequent matched software weaknesses."
+
+heatmap_keys <- top_weaknesses |>
+  slice_head(n = 10) |>
+  pull(cwe_key)
+
+weakness_heatmap <- scored_data |>
+  filter(
+    cwe_key %in% heatmap_keys
+  ) |>
+  mutate(
+
+    epss_category = as.character(
+      epss_category
+    )
+  ) |>
+  count(
+    cwe_key,
+    epss_category
+  ) |>
+  complete(
+
+    cwe_key,
+
+    epss_category = risk_levels,
+
+    fill = list(n = 0)
+  ) |>
+  group_by(cwe_key) |>
+  mutate(
+
+    proportion = n / sum(n),
+
+    tooltip = paste0(
+      cwe_key,
+      "<br>Category: ",
+      epss_category,
+      "<br>Records: ",
+      n,
+      "<br>Share: ",
+      pct(proportion)
+    )
+  ) |>
+  ungroup()
+
+weakness_heatmap$epss_category <- factor(
+  weakness_heatmap$epss_category,
+
+  levels = risk_levels
+)
+
+weakness_heatmap$cwe_key <- factor(
+  weakness_heatmap$cwe_key,
+
+  levels = rev(heatmap_keys)
+)
+
+p <- ggplot(
+  weakness_heatmap,
+
+  aes(
+    x = epss_category,
+    y = cwe_key,
+    fill = proportion,
+    text = tooltip
+  )
+) +
+
+  geom_tile(
+    color = "white",
+    linewidth = 2
+  ) +
+
+  geom_text(
+    aes(
+      label = pct(proportion),
+      color = proportion > 0.5
+    ),
+
+    fontface = "bold"
+  ) +
+
+  scale_color_manual(
+
+    values = c(
+      "TRUE" = "white",
+      "FALSE" = charcoal
+    ),
+
+    guide = "none"
+  ) +
+
+  scale_fill_gradient(
+
+    low = "lightblue",
+
+    high = "seagreen",
+
+    limits = c(0, 1),
+
+    labels = label_percent()
+  ) +
+
+  labs(
+
+    title = "Probability profiles across common weaknesses",
+
+    subtitle = "Each row represents a within-category distribution",
+
+    x = "EPSS probability category",
+
+    y = "CWE identifier",
+
+    fill = "Share"
+  ) +
+
+  theme_research() +
+
+  theme(
+    panel.grid = element_blank()
+  )
+
+interactive_chart(p)
+```
+
+
+## Row {height="280px"}
+
+::: {.card title="Why I Use a Heatmap"}
+
+A frequency ranking provides useful information about how often different weakness categories appear, but it does not communicate how probabilities are distributed within each category. The heatmap addresses this limitation by showing the share of scored vulnerabilities falling into each descriptive EPSS range. I use proportions rather than raw counts because weakness groups contain different numbers of observations. A count-based comparison could primarily reflect differences in group size. The heatmap allows readers to identify contrasting probability profiles and investigate whether a weakness category is dominated by relatively low, intermediate, or higher probabilities.
+It therefore contributes a different perspective from the median-based comparisons.
+
+:::
+
+## Row {height="440px"}
+
+```{r}
+#| title: "First-CWE Versus All-CWE Classifications"
+#| fig-alt: "Grouped horizontal bar chart comparing vulnerability counts obtained using the first recorded CWE versus all unique CWE annotations."
+
+# I compare two classification approaches
+# to assess the sensitivity of weakness frequencies.
+
+cwe_method_plot <- cwe_comparison |>
+  slice_head(n = 12) |>
+  select(
+    cwe_key,
+
+    `First listed CWE` =
+      first_annotation_records,
+
+    `All recorded CWEs` =
+      all_annotation_records
+  ) |>
+  pivot_longer(
+
+    cols = -cwe_key,
+
+    names_to = "method",
+
+    values_to = "records"
+  ) |>
+  mutate(
+
+    tooltip = paste0(
+      cwe_key,
+      "<br>Method: ",
+      method,
+      "<br>Records: ",
+      records
+    )
+  )
+
+p <- ggplot(
+  cwe_method_plot,
+
+  aes(
+    x = records,
+    y = cwe_key,
+    fill = method,
+    text = tooltip
+  )
+) +
+
+  geom_col(
+
+    position = "dodge",
+
+    width = 0.7
+  ) +
+
+  scale_fill_manual(
+    values = c(
+      "First listed CWE" = blue,
+      "All recorded CWEs" = teal
+    )
+  ) +
+
+  labs(
+
+    title = "How classification choices affect counts",
+
+    subtitle = "Categories with the largest count differences",
+
+    x = "Distinct vulnerabilities within each CWE",
+
+    y = "CWE identifier",
+
+    fill = "Classification method"
+  ) +
+
+  theme_research()
+
+interactive_chart(p)
+```
+
+::: {.card title="Extending My Previous Methodology"}
+
+My initial project retained the first listed CWE identifier because this preserved one observation per vulnerability and simplified the joining process.However, I recognize that a vulnerability can have several associated weakness classifications. My current data contains **`r num(multiple_cwe_count)` vulnerabilities** with multiple recognizable CWE annotations. For the extended analysis, I extract all recorded CWE identifiers and retain distinct CVE–CWE pairs. This prevents repeated copies of the same association from being counted more than once.
+The resulting matched all-CWE dataset contains **`r num(nrow(all_cwe_data))` distinct vulnerability–weakness associations**. This count represents associations, not unique vulnerabilities. The same CVE can contribute to multiple weakness categories. Comparing the two methods helps me examine whether my original simplification affected the representation of particular weakness categories.
+
+:::
+
+
+## Row {height="420px"}
+
+```{r}
+#| title: "Classification Availability and EPSS"
+#| fig-alt: "Boxplots comparing EPSS probability distributions across matched, missing, and unmatched weakness classification groups."
+
+# I investigate whether excluding incomplete
+# classifications could change the picture
+# communicated by weakness-based analysis.
+
+p <- ggplot(
+  scored_data,
+
+  aes(
+    x = cwe_status,
+    y = epss,
+    fill = cwe_status
+  )
+) +
+
+  geom_boxplot(
+    alpha = 0.8,
+    outlier.alpha = 0.3
+  ) +
+
+  scale_fill_manual(
+    values = c(
+
+      "Matched weakness name" = teal,
+
+      "Missing CWE annotation" = gray,
+
+      "Unmatched CWE identifier" = gold
+    )
+  ) +
+
+  scale_y_continuous(
+    labels = label_percent()
+  ) +
+
+  labs(
+
+    title = "Does classification availability matter?",
+
+    x = NULL,
+
+    y = "EPSS probability"
+  ) +
+
+  theme_research() +
+
+  theme(
+
+    legend.position = "none",
+
+    axis.text.x = element_text(
+      angle = 15,
+      hjust = 1
+    )
+  )
+
+ggplotly(p) |>
+  config(
+    displaylogo = FALSE
+  )
+```
+
+```{r}
+#| title: "Missing Classification Summary"
+
+missing_summary |>
+  transmute(
+
+    Classification = cwe_status,
+
+    Records = records,
+
+    `Median EPSS` = pct(
+      median_epss
+    ),
+
+    `Known ransomware share` = pct(
+      ransomware_share
+    )
+  ) |>
+
+  kable()
+```
+
+
+
+::: {.card title="Why Group Size Matters"}
+
+A weakness category containing only one or two scored vulnerabilities may have an extremely high median simply because of the particular observations included. I therefore use a minimum of ten available EPSS scores for my primary high-median weakness comparison. However, ten is an analytical choice rather than a universal statistical rule. I investigate alternative minimum requirements to determine whether the highest-ranked weakness categories change. This sensitivity analysis helps distinguish patterns that remain visible under several eligibility requirements from rankings that depend heavily on small groups.
+I do not interpret a larger group as automatically representative of every vulnerability associated with that weakness.
+
+:::
+
+
+## Row {height="370px"}
+
+::: {.card title="Answer to Research Question 2"}
+
+The most frequently represented matched weakness in my first-CWE analysis is **`r most_common_weakness$cwe_key`**, with **`r num(most_common_weakness$records)` records**.
+Among categories containing at least ten available EPSS scores, **`r highest_weakness$cwe_key`** has the highest median probability of **`r pct(highest_weakness$median_epss)`**.
+These categories are **`r weakness_same_rank`**, demonstrating the importance of examining frequency and predicted probability as separate measurements.
+The heatmap and ransomware comparison provide further context, while the first-CWE versus all-CWE investigation demonstrates that classification methodology affects how technical weakness patterns are represented.
+I conclude that weakness frequency alone is insufficient to describe predicted exploitation probability.
+
+:::
+
+::: {.card title="Limitations of Weakness-Based Comparisons"}
+
+My weakness-level analysis depends on the completeness and accuracy of the original annotations.
+There are **`r num(missing_cwe_count)` records** with missing annotations and **`r num(unmatched_cwe_count)` records** with unmatched classification names.
+Excluding these observations from matched weakness rankings may affect the patterns communicated by the visualizations.
+The MITRE categories also describe different types and levels of technical abstraction. Their frequencies should not be interpreted as perfectly comparable measurements of technical severity.
+I therefore interpret the findings as descriptive patterns within the recorded classifications rather than definitive rankings of the most dangerous software weaknesses.
+
+:::
+
+
+# Q3: Temporal Patterns
+
+## Row {height="350px"}
+
+::: {.card title="Research Question 3 — Background and Analytical Motivation"}
+
+**How do EPSS probabilities differ according to the year vulnerabilities were added to the CISA KEV catalog?**
+
+I am interested in the temporal dimension of vulnerability intelligence because previously documented vulnerabilities may remain relevant even as newer vulnerabilities emerge.
+The passage of time alone does not establish that a vulnerability has become harmless. Factors such as software deployment, legacy systems, patch adoption, and changing attacker activity may influence whether previously documented vulnerabilities continue to present security concerns.
+However, my datasets do not contain historical EPSS measurements for every year. All EPSS probabilities in this project come from the October 22, 2026 snapshot.
+Consequently, I compare vulnerabilities grouped according to their KEV addition year using one common probability measurement period. This is a cohort comparison rather than an analysis of historical changes in EPSS.
+I also investigate annual and monthly catalog additions, documented ransomware associations, and assigned remediation windows. These additional analyses provide context for interpreting temporal differences without treating catalog addition dates as actual exploitation dates.
+
+:::
+
+
+## Row {height="145px"}
+
+```{r}
+#| content: valuebox
+#| title: "Highest Median EPSS Cohort"
+#| echo: false
+
+list(
+  icon = "calendar-event",
+  color = "danger",
+
+  value = as.character(
+    highest_year$added_year
+  )
+)
+```
+
+```{r}
+#| content: valuebox
+#| title: "Lowest Median EPSS Cohort"
+#| echo: false
+
+list(
+  icon = "calendar",
+  color = "primary",
+
+  value = as.character(
+    lowest_year$added_year
+  )
+)
+```
+
+```{r}
+#| content: valuebox
+#| title: "Largest Annual Addition Cohort"
+#| echo: false
+
+list(
+  icon = "bar-chart",
+  color = "secondary",
+
+  value = as.character(
+    largest_year$added_year
+  )
+)
+```
+
+
+## Row {height="440px"}
+
+```{r}
+#| title: "Median EPSS by KEV Addition Cohort"
+#| fig-alt: "Connected dot chart comparing October 2026 median EPSS probabilities across the years vulnerabilities were added to KEV."
+
+year_plot <- yearly_summary |>
+  mutate(
+
+    tooltip = paste0(
+      "KEV addition year: ",
+      added_year,
+      "<br>Records: ",
+      records,
+      "<br>Median EPSS: ",
+      pct(median_epss)
+    )
+  )
+
+p <- ggplot(
+  year_plot,
+
+  aes(
+    x = added_year,
+    y = median_epss,
+    text = tooltip
+  )
+) +
+
+  geom_line(
+    color = blue,
+    linewidth = 1.1
+  ) +
+
+  geom_point(
+    size = 5,
+    color = orange
+  ) +
+
+  geom_text(
+    aes(label = pct(median_epss)),
+    vjust = -1.3,
+    fontface = "bold"
+  ) +
+
+  scale_x_continuous(
+    breaks = yearly_summary$added_year
+  ) +
+
+  scale_y_continuous(
+    labels = label_percent(),
+    limits = c(0, 1)
+  ) +
+
+  labs(
+
+    title = "Current probability across addition cohorts",
+
+    subtitle = "All probabilities come from one EPSS snapshot",
+
+    x = "Year added to KEV",
+
+    y = "Median EPSS"
+  ) +
+
+  theme_research()
+
+interactive_chart(p)
+```
+
+```{r}
+#| title: "Within-Cohort Probability Distributions"
+#| fig-alt: "Boxplots showing the spread and median of EPSS probability for each KEV addition year."
+
+p <- ggplot(
+
+  scored_data |>
+    filter(!is.na(added_year)),
+
+  aes(
+    x = factor(added_year),
+    y = epss
+  )
+) +
+
+  geom_boxplot(
+
+    fill = "steelblue",
+
+    color = navy,
+
+    outlier.alpha = 0.35
+  ) +
+
+  scale_y_continuous(
+    labels = label_percent()
+  ) +
+
+  labs(
+
+    title = "Variation within each addition cohort",
+
+    x = "KEV addition year",
+
+    y = "EPSS probability"
+  ) +
+
+  theme_research()
+
+ggplotly(p) |>
+  config(
+    displaylogo = FALSE
+  )
+```
+
+
+## Row {height="270px"}
+
+::: {.card title="Interpreting the Cohort Differences"}
+
+The **`r highest_year$added_year`** cohort has the highest median EPSS probability of **`r pct(highest_year$median_epss)`**.
+The **`r lowest_year$added_year`** cohort has the lowest median probability of **`r pct(lowest_year$median_epss)`**.
+These findings describe how current predicted probabilities vary across different KEV addition cohorts.
+The boxplots demonstrate why cohort medians should be accompanied by information about variability. Vulnerabilities within the same addition year can have considerably different probability scores.
+
+:::
+
+::: {.card title="Why This Is Not a Historical EPSS Trend"}
+
+Although the horizontal axis is organized by year, the probability measurements were not collected separately in each displayed year. The connecting line summarizes differences between cohorts rather than a historical trajectory of probability changes. The year variable represents the date CISA added the vulnerability to its catalog. It does not necessarily represent the year of disclosure, first exploitation, or remediation. This distinction prevents me from incorrectly interpreting the figure as evidence that exploitation probability increased or decreased historically.
+
+:::
+
+
+## Row {height="400px"}
+
+```{r}
+#| title: "Interactive Monthly Catalog Timeline"
+#| fig-alt: "Interactive monthly area and line chart showing the number of vulnerabilities added to the KEV catalog, with a selectable date range."
+
+# Monthly aggregation reveals patterns that
+# may be concealed by annual totals.
+
+plot_ly(
+
+  monthly_summary,
+
+  x = ~added_month,
+
+  y = ~records,
+
+  type = "scatter",
+
+  mode = "lines",
+
+  fill = "tozeroy",
+
+  fillcolor = "rgba(57,133,122,0.20)",
+
+  line = list(
+
+    color = teal,
+
+    width = 2
+  ),
+
+  hovertemplate = paste(
+    "%{x|%B %Y}",
+    "<br>Catalog additions: %{y}",
+    "<extra></extra>"
+  )
+) |>
+
+  layout(
+
+    title = "Monthly additions to the KEV catalog",
+
+    xaxis = list(
+
+      title = "Month added",
+
+      rangeslider = list(
+        visible = TRUE
+      ),
+
+      rangeselector = list(
+
+        buttons = list(
+
+          list(
+            count = 6,
+            label = "6 months",
+            step = "month",
+            stepmode = "backward"
+          ),
+
+          list(
+            count = 1,
+            label = "1 year",
+            step = "year",
+            stepmode = "backward"
+          ),
+
+          list(
+            count = 2,
+            label = "2 years",
+            step = "year",
+            stepmode = "backward"
+          ),
+
+          list(
+            step = "all",
+            label = "All"
+          )
+        )
+      )
+    ),
+
+    yaxis = list(
+      title = "Vulnerabilities added"
+    )
+  ) |>
+
+  plotly_style()
+```
+
+
+## Row {height="420px"}
+
+```{r}
+#| title: "Calendar Heatmap of Catalog Additions"
+#| fig-alt: "Year-by-month calendar heatmap displaying monthly vulnerability catalog additions during the available observation period."
+
+# Months outside the observed period are not
+# treated as months with zero additions.
+
+calendar_data <- monthly_summary |>
+  mutate(
+
+    month_label = factor(
+      month.abb[month_number],
+      levels = month.abb
+    ),
+
+    tooltip = paste0(
+      format(
+        added_month,
+        "%B %Y"
+      ),
+      "<br>Catalog additions: ",
+      records
+    )
+  )
+
+p <- ggplot(
+  calendar_data,
+
+  aes(
+
+    x = month_label,
+
+    y = factor(added_year),
+
+    fill = records,
+
+    text = tooltip
+  )
+) +
+
+  geom_tile(
+
+    color = "white",
+
+    linewidth = 1.5
+  ) +
+
+  geom_text(
+
+    aes(
+      label = records,
+
+      color = records >
+        max(records) * 0.5
+    ),
+
+    size = 3.5
+  ) +
+
+  scale_color_manual(
+
+    values = c(
+      "TRUE" = "white",
+      "FALSE" = charcoal
+    ),
+
+    guide = "none"
+  ) +
+
+  scale_fill_gradient(
+    low = "magenta",
+    high = "steelblue4"
+  ) +
+
+  scale_x_discrete(
+    drop = FALSE
+  ) +
+
+  labs(
+
+    title = "Monthly activity at a glance",
+
+    subtitle = "Blank cells fall outside the observed period",
+
+    x = "Month",
+
+    y = "Year",
+
+    fill = "Additions"
+  ) +
+
+  theme_research() +
+
+  theme(
+    panel.grid = element_blank()
+  )
+
+interactive_chart(p)
+```
+
+
+## Row {height="460px"}
+
+```{r}
+#| title: "Animated EPSS Composition by Addition Year"
+#| fig-alt: "Animated bar chart comparing the proportions in three EPSS probability categories for each KEV addition year."
+
+# I complete missing category combinations
+# so that each animation frame contains
+# the same probability categories.
+
+animated_data <- scored_data |>
+
+  filter(!is.na(added_year)) |>
+
+  mutate(
+
+    epss_category = as.character(
+      epss_category
+    )
+  ) |>
+
+  count(
+    added_year,
+    epss_category
+  ) |>
+
+  complete(
+
+    added_year,
+
+    epss_category = risk_levels,
+
+    fill = list(n = 0)
+  ) |>
+
+  group_by(added_year) |>
+
+  mutate(
+
+    proportion = n / sum(n)
+  ) |>
+
+  ungroup()
+
+animated_data$epss_category <- factor(
+  animated_data$epss_category,
+
+  levels = risk_levels
+)
+
+plot_ly(
+
+  animated_data,
+
+  x = ~epss_category,
+
+  y = ~proportion,
+
+  frame = ~added_year,
+
+  ids = ~epss_category,
+
+  type = "bar",
+
+  marker = list(
+    color = blue
+  ),
+
+  text = ~pct(proportion),
+
+  textposition = "auto",
+
+  hovertemplate = paste(
+
+    "%{x}",
+
+    "<br>Within-cohort share: %{y:.1%}",
+
+    "<extra></extra>"
+  )
+) |>
+
+  layout(
+
+    xaxis = list(
+
+      title = "EPSS probability category",
+
+      categoryorder = "array",
+
+      categoryarray = risk_levels
+    ),
+
+    yaxis = list(
+
+      title = "Share of scored vulnerabilities",
+
+      tickformat = ".0%",
+
+      range = c(0, 1)
+    )
+  ) |>
+
+  animation_opts(
+
+    frame = 1100,
+
+    transition = 400,
+
+    redraw = TRUE
+  ) |>
+
+  animation_slider(
+
+    currentvalue = list(
+
+      prefix = "KEV addition cohort: "
+    )
+  ) |>
+
+  plotly_style()
+```
+
+::: {.card title="Why I Use Animation"}
+
+The animated comparison allows readers to explore the distribution of probability categories one KEV addition cohort at a time. Instead of displaying all categories simultaneously in a potentially crowded figure, the animation preserves a consistent horizontal structure and changes the category proportions as the viewer selects another year. This allows me to communicate differences between the cohorts while maintaining a common numerical scale.
+
+:::
+
+
+## Row {height="410px"}
+
+```{r}
+#| title: "Ransomware Association Across Addition Years"
+#| fig-alt: "Interactive bar chart showing the proportion of each KEV addition cohort with confirmed ransomware association."
+
+year_ransomware <- yearly_summary |>
+  mutate(
+
+    tooltip = paste0(
+      "Year: ",
+      added_year,
+      "<br>Total records: ",
+      records,
+      "<br>Known ransomware: ",
+      known_ransomware,
+      "<br>Share: ",
+      pct(ransomware_share)
+    )
+  )
+
+p <- ggplot(
+
+  year_ransomware,
+
+  aes(
+
+    x = factor(added_year),
+
+    y = ransomware_share,
+
+    text = tooltip
+  )
+) +
+
+  geom_col(
+    fill = orange,
+    width = 0.65
+  ) +
+
+  geom_text(
+
+    aes(
+      label = pct(ransomware_share)
+    ),
+
+    vjust = -0.5
+  ) +
+
+  scale_y_continuous(
+
+    labels = label_percent(),
+
+    expand = expansion(
+      mult = c(0, 0.18)
+    )
+  ) +
+
+  labs(
+
+    title = "Confirmed ransomware representation",
+
+    x = "KEV addition year",
+
+    y = "Share of cohort"
+  ) +
+
+  theme_research()
+
+interactive_chart(p)
+```
+
+
+
+
+## Row {height="440px"}
+
+```{r}
+#| title: "Assigned Remediation Windows"
+#| fig-alt: "Boxplots comparing the number of days between KEV catalog addition and the assigned remediation deadline across ransomware association groups."
+
+# I use nonnegative differences between
+# catalog addition and assigned due dates.
+
+p <- ggplot(
+
+  remediation_data |>
+
+    filter(
+
+      ransomware %in% c(
+        "Known",
+        "Unknown"
+      )
+    ),
+
+  aes(
+
+    x = ransomware,
+
+    y = valid_remediation_days,
+
+    fill = ransomware
+  )
+) +
+
+  geom_boxplot(
+
+    alpha = 0.8,
+
+    outlier.alpha = 0.3
+  ) +
+
+  scale_fill_manual(
+
+    values = ransom_colors
+  ) +
+
+  labs(
+
+    title = "Time between catalog addition and deadline",
+
+    x = "Ransomware association",
+
+    y = "Assigned remediation window (days)"
+  ) +
+
+  theme_research() +
+
+  theme(
+    legend.position = "none"
+  )
+
+ggplotly(p) |>
+  config(
+    displaylogo = FALSE
+  )
+```
+
+::: {.card title="Understanding Remediation Deadlines"}
+
+The median remediation window in my dataset is **`r safe_median(remediation_data$valid_remediation_days)` days**. calculated as the difference between the catalog addition date and the assigned deadline. This represents an administrative deadline rather than actual patch completion time.
+
+:::
+
+
+```{r}
+#| title: "Earlier KEV Cohort with High EPSS"
+
+# I identify exceptions to the assumption
+# that previously documented vulnerabilities
+# necessarily have low present probabilities.
+
+older_high |>
+  select(
+
+    CVE = cveID,
+
+    Vendor = vendorProject,
+
+    Product = product,
+
+    Year = added_year,
+
+    EPSS = epss
+  ) |>
+
+  slice_head(n = 10) |>
+
+  mutate(
+    EPSS = pct(EPSS)
+  ) |>
+
+  kable()
+```
+
+
+## Row {height="340px"}
+
+::: {.card title="Answer to Research Question 3"}
+
+My analysis identifies meaningful descriptive differences between KEV addition cohorts. The highest median probability occurs in the **`r highest_year$added_year` cohort**, while the lowest occurs in the **`r lowest_year$added_year` cohort**. The year with the largest number of recorded additions is **`r largest_year$added_year`**, containing **`r num(largest_year$records)` vulnerabilities**. I also identify **`r num(nrow(older_high))` vulnerabilities** from the earliest observed catalog addition cohort with EPSS probabilities of at least 90%.
+These findings demonstrate why the date a vulnerability was added to a catalog should not be treated as a complete indicator of its current predicted exploitation probability.
+
+:::
+
+::: {.card title="Temporal Limitations"}
+The annual and monthly totals represent catalog additions, not actual exploitation incidents. Since I use only one EPSS snapshot, I cannot determine how exploitation probabilities have changed over time. The latest year and month may also contain incomplete data.
+
+:::
+
+
+# Data Explorer
+
+## Row {height="300px"}
+
+::: {.card title="Exploring Beyond the Primary Research Questions"}
+
+In addition to my three central research questions, I want readers to explore the combined vulnerability population more independently. This section compares the KEV population with the broader EPSS source population, examines vendor and product representation, and provides interactive visualizations of individual vulnerability characteristics. These supporting analyses help contextualize the main research questions without expanding the project into a separate predictive modeling investigation. I particularly want to emphasize the difference between vulnerabilities included in my KEV snapshot and vulnerabilities that are not included. Absence from KEV does not prove that exploitation has never occurred. Similarly, a vendor with many recorded vulnerabilities should not automatically be considered less secure than another vendor. Appropriate vendor comparisons would require information about product portfolios, deployment levels, research attention, and reporting practices.
+
+:::
+
+
+## Row {height="430px"}
+
+```{r}
+#| title: "KEV Versus Broader EPSS Population"
+#| fig-alt: "Interactive proportional distribution curves comparing EPSS probabilities among vulnerabilities included and not included in the downloaded KEV snapshot."
+
+# I begin with the complete scored EPSS population
+# and divide it into mutually exclusive groups.
+
+population_ecdf <- epss_population |>
+  group_by(membership) |>
+  arrange(epss, .by_group = TRUE) |>
+  mutate(
+    cumulative_share = row_number() / n()
+  ) |>
+  ungroup()
+
+# To keep the self-contained HTML manageable,
+# I retain regularly spaced cumulative positions
+# rather than embedding every source observation.
+
+population_ecdf_display <- population_ecdf |>
+  group_by(membership) |>
+  filter(
+    row_number() == 1 |
+      row_number() == n() |
+      row_number() %% max(
+        1,
+        floor(n() / 1500)
+      ) == 0
+  ) |>
+  ungroup() |>
+  mutate(
+
+    tooltip = paste0(
+
+      membership,
+
+      "<br>EPSS: ",
+
+      pct(epss),
+
+      "<br>Cumulative share: ",
+
+      pct(cumulative_share)
+    )
+  )
+
+p <- ggplot(
+
+  population_ecdf_display,
+
+  aes(
+
+    x = epss,
+
+    y = cumulative_share,
+
+    color = membership,
+
+    text = tooltip
+  )
+) +
+
+  geom_step(
+    linewidth = 1.1
+  ) +
+
+  scale_color_manual(
+
+    values = c(
+
+      "Included in KEV snapshot" =
+        orange,
+
+      "Not included in KEV snapshot" =
+        blue
+    )
+  ) +
+
+  scale_x_continuous(
+    labels = label_percent()
+  ) +
+
+  scale_y_continuous(
+    labels = label_percent()
+  ) +
+
+  labs(
+
+    title = "A broader comparison of exploitation probabilities",
+
+    x = "EPSS probability",
+
+    y = "Cumulative share",
+
+    color = NULL
+  ) +
+
+  theme_research()
+
+interactive_chart(p)
+```
+
+```{r}
+#| title: "Population Comparison Statistics"
+
+population_summary |>
+  transmute(
+
+    Population = membership,
+
+    Records = num(records),
+
+    `Median EPSS` = pct(median_epss),
+
+    `Mean EPSS` = pct(mean_epss),
+
+    `At least 50%` = pct(above_50),
+
+    `At least 90%` = pct(above_90)
+  ) |>
+
+  kable()
+```
+
+
+## Row {height="250px"}
+
+::: {.card title="Why This Comparison Extends My Previous Research"}
+
+My primary analysis focuses on vulnerabilities with confirmed exploitation evidence. However, the complete EPSS source provides a broader comparison population. I create a KEV membership indicator using the vulnerability identifier and compare mutually exclusive groups of scored vulnerabilities.
+This helps contextualize the probability distribution of the KEV catalog relative to the broader EPSS source.
+I calculate the numerical summaries using all available scored source observations. For the interactive cumulative chart, I retain regularly spaced cumulative positions to reduce the amount of information embedded in the HTML while preserving the overall distribution.The comparison does not establish that non-KEV vulnerabilities have never been exploited.
+
+:::
+
+
+## Row {height="480px"}
+
+```{r}
+#| title: "Interactive Individual Vulnerability Explorer"
+#| fig-alt: "Interactive scatterplot showing individual vulnerabilities according to KEV addition date and EPSS probability, with detailed hover information."
+
+explorer_data <- scored_data |>
+  mutate(
+
+    tooltip = paste0(
+
+      "CVE: ",
+
+      cveID,
+
+      "<br>Vendor: ",
+
+      vendorProject,
+
+      "<br>Product: ",
+
+      product,
+
+      "<br>EPSS: ",
+
+      pct(epss),
+
+      "<br>Percentile: ",
+
+      pct(percentile),
+
+      "<br>Weakness: ",
+
+      weakness_name,
+
+      "<br>Ransomware: ",
+
+      ransomware,
+
+      "<br>Date added: ",
+
+      dateAdded
+    )
+  )
+
+plot_ly(
+
+  explorer_data,
+
+  x = ~dateAdded,
+
+  y = ~epss,
+
+  type = "scatter",
+
+  mode = "markers",
+
+  color = ~ransomware,
+
+  colors = ransom_colors,
+
+  text = ~tooltip,
+
+  hoverinfo = "text",
+
+  marker = list(
+
+    size = 7,
+
+    opacity = 0.6
+  )
+) |>
+
+  layout(
+
+    dragmode = "zoom",
+
+    xaxis = list(
+
+      title = "Date added to KEV",
+
+      rangeslider = list(
+        visible = TRUE
+      )
+    ),
+
+    yaxis = list(
+
+      title = "EPSS probability",
+
+      tickformat = ".0%"
+    )
+  ) |>
+
+  plotly_style()
+```
+
+
+## Row {height="270px"}
+
+::: {.card title="How to Use the Vulnerability Explorer"}
+
+Each point represents an individual scored vulnerability. Hovering over a point reveals its CVE identifier, affected vendor, product, predicted exploitation probability, EPSS percentile, weakness classification, ransomware association, and catalog addition date.
+The chart legend can be used to hide or display association categories. The date-range slider and zoom controls allow readers to focus on particular periods.
+The explorer complements the summarized research pages by preserving information about individual observations.
+It is not a vulnerability scanning system and does not establish whether any particular organization is exposed to the displayed vulnerabilities.
+
+:::
+
+::: {.card title="EPSS Probability Versus Percentile"}
+
+The EPSS probability estimates exploitation activity within a specified future period.
+The percentile instead describes the relative position of a vulnerability's score compared with other scored vulnerabilities. These measurements should not be interpreted interchangeably. A high percentile means that a vulnerability ranks above many other vulnerabilities, but it does not mean that its probability equals that percentile. The distinction matters particularly when a large number of vulnerabilities have relatively low numerical probabilities.
+
+:::
+
+
+
+## Row {height="450px"}
+
+```{r}
+#| title: "Most Frequently Represented Vendors"
+#| fig-alt: "Interactive horizontal bar chart showing the ten vendors with the largest numbers of vulnerabilities in the KEV snapshot."
+
+vendor_summary <- analysis_data |>
+
+  group_by(vendorProject) |>
+
+  summarize(
+
+    records = n(),
+
+    median_epss = safe_median(epss),
+
+    known_ransomware = sum(
+      ransomware == "Known"
+    ),
+
+    .groups = "drop"
+  ) |>
+
+  arrange(desc(records)) |>
+
+  slice_head(n = 10) |>
+
+  mutate(
+
+    tooltip = paste0(
+
+      vendorProject,
+
+      "<br>Records: ",
+
+      records,
+
+      "<br>Median EPSS: ",
+
+      pct(median_epss),
+
+      "<br>Known ransomware: ",
+
+      known_ransomware
+    )
+  )
+
+p <- ggplot(
+
+  vendor_summary,
+
+  aes(
+
+    x = records,
+
+    y = reorder(
+      vendorProject,
+      records
+    ),
+
+    text = tooltip
+  )
+) +
+
+  geom_col(
+
+    fill = blue,
+
+    width = 0.65
+  ) +
+
+  labs(
+
+    title = "Vendor representation in KEV",
+
+    x = "Number of vulnerability records",
+
+    y = NULL
+  ) +
+
+  theme_research()
+
+interactive_chart(p)
+```
+
+
+
+
+## Row {height="300px"}
+
+::: {.card title="Interpreting Vendor and Product Representation"}
+
+Vendor and product counts help describe the composition of the downloaded KEV catalog. However, the dataset does not contain suitable denominators for calculating the proportion of a vendor's products that contain vulnerabilities or the number of affected installations.Larger organizations may have extensive software portfolios, broader deployment, greater research attention, and more visible reporting processes. Consequently, these visualizations describe catalog representation rather than comparative vendor security quality. I include the information because it provides useful descriptive context, while explicitly avoiding conclusions about which companies produce the least secure software.
+
+:::
+
+
+# Ethics and Limitations
+
+## Row {height="150px"}
+
+::: {.card title="Responsible Cybersecurity Research"}
+
+My interest in cybersecurity is partly motivated by the fact that digital security ultimately affects people rather than only computers. Cybersecurity vulnerabilities can affect people's privacy, financial security, and trust in digital systems. My dashboard is intended for educational purposes and should not replace professional cybersecurity judgment. A low EPSS score does not guarantee safety, and a high score does not guarantee exploitation.
+:::
+
+
+## Row {height="150px"}
+
+::: {.card title="Selection Bias and Representativeness"}
+
+Since CISA KEV contains vulnerabilities with documented exploitation, it may not represent all cybersecurity vulnerabilities. Unreported exploitation and differences in reporting practices may introduce selection bias. My findings therefore describe the available datasets rather than the entire vulnerability population.
+:::
+
+::: {.card title="Missingness and Classification Bias"}
+
+Missing CWE annotations may affect weakness comparisons, while using only the first CWE identifier may underrepresent other associated weaknesses. Additionally, unknown ransomware association does not necessarily mean ransomware was absent. These limitations should be considered when interpreting my findings.
+:::
+
+
+## Row {height="150px"}
+
+::: {.card title="Predictive Uncertainty"}
+
+EPSS scores estimate future exploitation probability rather than actual outcomes. My dataset cannot verify prediction accuracy or establish causal relationships between ransomware association and exploitation probability.
+
+:::
+
+
+
+# Coding Notes
+
+## Row {height="420px"}
+
+::: {.card title="Basic Data Wrangling Tools"}
+
+### `mutate()`
+
+I use `mutate()` to create analytical variables such as addition year, probability categories, classification status, and remediation windows. These transformations allow the original variables to support more specific comparisons.
+
+### `filter()`
+
+I use `filter()` to define analytical populations, such as vulnerabilities with available EPSS scores and weakness categories containing sufficient observations.
+
+### `summarize()`
+
+I calculate group-level frequencies, medians, means, quartiles, and other descriptive statistics to answer my research questions.
+
+### `arrange()` and `slice_head()`
+
+These functions allow me to rank weakness and vendor categories and retain selected groups for readable comparisons.
+
+### `distinct()`
+
+I use this function to preserve unique CVE–CWE associations when expanding multiple weakness annotations.
+
+:::
+
+::: {.card title="Reshaping and Completing Data"}
+
+### `complete()`
+
+I use `complete()` to represent missing monthly observations and probability-category combinations. This is necessary because a category with zero recorded observations should not automatically disappear from a comparative chart.
+
+### `pivot_longer()`
+
+I reshape the first-CWE and all-CWE count columns into a common measurement column. This structure supports the grouped comparison visualization.
+
+### `group_by()` and `count()`
+
+These functions allow me to summarize vulnerability records according to ransomware association, weakness classifications, vendor, and catalog addition period.
+
+These tools are important because my research questions require comparisons between meaningful groups rather than inspection of isolated records.
+
+:::
+
+
+## Row {height="480px"}
+
+::: {.card title="Intermediate Tools and Their Alternatives"}
+
+### Conditional transformation — `case_when()`
+
+I use conditional transformations to classify continuous EPSS probabilities and distinguish different forms of incomplete information.
+
+Without this transformation, I would need to use more complicated nested conditional statements or manually define multiple subsets.
+
+The alternative could be nested `ifelse()` expressions, but `case_when()` makes the categories easier to document and interpret.
+
+### Missing-data handling — `replace_na()`
+
+I explicitly label unavailable weakness names rather than silently removing those observations.
+
+An alternative would be filtering the unmatched observations out of every analysis, but this could conceal the amount of incomplete information.
+
+I retain missing numerical probabilities as missing values because replacing them with zero would assign an unsupported meaning.
+
+:::
+
+::: {.card title="Novel Tools and Analytical Benefits"}
+
+### String extraction
+
+I use `str_extract()` and `str_extract_all()` to identify recognizable CWE identifiers within the original annotation strings.
+
+This enables the first-CWE and all-CWE comparison, which would not be possible using simple category counts without preparing the original strings.
+
+### Date transformations
+
+I use `as.Date()` and `format()` to create date-based groups and calculate assigned remediation windows.
+
+These tools allow me to examine temporal relationships rather than treating dates as ordinary character strings.
+
+### Spearman rank correlation
+
+I use `cor()` with the Spearman method to summarize the monotonic association between weakness frequency and median EPSS.
+
+This provides a concise numerical complement to the frequency-versus-probability scatterplot.
+
+:::
+
+
+## Row {height="490px"}
+
+::: {.card title="Novel Visualizations"}
+
+
+### Treemaps
+
+A treemap communicates vulnerability frequency through area and median EPSS through color. This provides a compact representation of two measurements.
+
+
+### Cumulative distributions
+
+An empirical cumulative distribution communicates the proportion of observations at or below each probability value. This supports comparisons across many possible thresholds.
+
+:::
+
+::: {.card title="Interactive Visualization Tools"}
+
+### `ggplotly()`
+
+I convert selected ggplot visualizations into interactive browser-based graphics. This adds hover information and zoom controls that are not available in an ordinary static ggplot image.
+
+### `plot_ly()`
+
+Native Plotly visualizations support interactive treemaps, Sankey diagrams, sliders, animation frames, and detailed hover information.
+
+### `subplot()`
+
+I use this function to combine related visualizations into a coordinated analytical display.
+
+### `animation_opts()`
+
+This function controls the display of different addition-year cohorts within the animated probability comparison.
+
+:::
+
+
+## Row {height="400px"}
+
+::: {.card title="Additional Programming Tools"}
+
+### `map_dfr()`
+
+I use repeated calculations to compare multiple EPSS thresholds and minimum weakness-group sizes. Combining the resulting data frames makes the sensitivity analyses easier to visualize and interpret.
+
+### `unnest_longer()`
+
+Extracting every CWE identifier creates a list-column because individual vulnerabilities may have different numbers of annotations. I expand this list-column into distinct vulnerability–weakness associations.
+
+### `stopifnot()`
+
+I validate essential data assumptions before continuing the analysis. This prevents duplicate identifiers, invalid probability ranges, or unexpected join expansion from silently affecting the dashboard.
+
+### Reusable functions
+
+I define reusable formatting and visualization functions to maintain consistent numerical presentation and chart styling across the dashboard.
+
+:::
+
+::: {.card title="Learning Resources and Reflection"}
+
+The following documentation supports the additional R and Quarto tools used in this dashboard.
+
+- [R for Data Science](https://r4ds.hadley.nz/)
+- [ggplot2 documentation](https://ggplot2.tidyverse.org/)
+- [dplyr documentation](https://dplyr.tidyverse.org/)
+- [tidyr documentation](https://tidyr.tidyverse.org/)
+- [stringr documentation](https://stringr.tidyverse.org/)
+- [purrr documentation](https://purrr.tidyverse.org/)
+- [Plotly for R documentation](https://plotly.com/r/)
+- [Quarto dashboard documentation](https://quarto.org/docs/dashboards/)
+- [R statistical functions](https://stat.ethz.ch/R-manual/)
+
+**My learning reflection:**
+
+Completing this project independently has been a challenging yet rewarding learning experience. Throughout the process, I strengthened my skills in R programming, data cleaning, dataset integration, statistical analysis, interactive data visualization, and Quarto documentation. Working with approximately 5,751 lines of code taught me the importance of planning, code organization, debugging, patience, and effective time management. One of my biggest takeaways was learning how to transform complex cybersecurity datasets into meaningful and accessible insights. I also developed a better understanding of the differences between confirmed exploitation, predicted exploitation risks, and software weaknesses, while recognizing the importance of data quality, limitations, and responsible interpretation. Although I received guidance from my uncle in planning and advanced visualization techniques, independently implementing these concepts helped me build confidence in my technical and problem-solving abilities. This project also encouraged me to explore techniques beyond what I learned in INFO 201. Most importantly, this experience strengthened my passion for cybersecurity and reinforced my aspiration to work in a Purple Team. Moving forward, I hope to apply these analytical and technical skills to offensive and defensive security operations, continue exploring advanced cybersecurity concepts, and develop practical solutions to real-world security challenges.
+
+**Learning Beyond the Classroom: Tools and Resources**
+Throughout this project, I explored several advanced visualization techniques and interactive tools that were not covered in INFO 201. One of my primary learning resources was my uncle, who works as a Software Engineer at Amazon. He provided technical guidance, helped me plan the structure of my code, and explained approaches to implementing advanced features. I learned through his guidance, independent experimentation, debugging, and reviewing the results of my code.
+
+- **Advanced statistical visualizations:** I learned to implement violin plots, boxplots, empirical cumulative distribution (ECDF) plots, bubble scatterplots, and statistical reference lines through my uncle's explanations and hands-on experimentation. These techniques helped me understand probability distributions and compare cybersecurity vulnerability patterns more effectively.
+
+- **Creative visualizations:** My uncle guided me in understanding how to structure and present data using donut charts, interactive treemaps, Sankey diagrams, probability heatmaps, calendar heatmaps, conceptual data integration diagrams, and data completeness bars. I independently applied these techniques to my cybersecurity datasets.
+
+- **Animated visualizations:** I learned how to create animated yearly cohort comparisons, probability composition bars, and year-by-year transitions through technical guidance and experimentation with animation logic.
+
+- **Animation controls:** With my uncle's guidance, I explored how play and pause buttons, year selection sliders, and controlled frame transitions could improve the accessibility and usability of animated visualizations.
+
+- **Interactive features:** I learned to implement probability threshold explorers, interactive sliders, statistical dropdown menus, measurement switching, linked chart highlighting, interactive timelines, and date-range selection controls. My uncle helped me understand the planning and technical approaches behind these features, which I then implemented and tested independently.
+
+- **Code organization and project planning:** Managing approximately 4708 lines of code was a significant challenge. My uncle helped me develop a structured approach to organizing the code, breaking complex tasks into manageable components, and helped me with some parts of code and planning the implementation of advanced features.
+
+Although I received external technical guidance, I took responsibility for independently implementing, testing, debugging, and integrating these techniques into my project. This experience taught me that learning beyond the classroom requires curiosity, persistence, experimentation, and the willingness to seek guidance when encountering unfamiliar concepts. It also strengthened my ability to explore new technologies independently, which I believe will be valuable in my future cybersecurity career, particularly in Purple Team operations.
+
+:::
+
+
+## Row {.tabset height="450px"}
+
+### Summary Statistics Code
+
+```{r}
+#| ref.label: summary-indicators
+#| eval: false
+#| include: true
+#| echo: true
+```
+
+### Q1 Preparation
+
+```{r}
+#| ref.label: q1-summary
+#| eval: false
+#| include: true
+#| echo: true
+```
+
+### Q2 Preparation
+
+```{r}
+#| ref.label: q2-summary
+#| eval: false
+#| include: true
+#| echo: true
+```
+
+### All-CWE Extension
+
+```{r}
+#| ref.label: all-cwe-analysis
+#| eval: false
+#| include: true
+#| echo: true
+```
+
+### Q3 Preparation
+
+```{r}
+#| ref.label: q3-summary
+#| eval: false
+#| include: true
+#| echo: true
+```
+
+### Broader EPSS Comparison
+
+```{r}
+#| ref.label: broader-epss-comparison
+#| eval: false
+#| include: true
+#| echo: true
+```
+
+### Missing-Data Comparison
+
+```{r}
+#| ref.label: missing-classification-analysis
+#| eval: false
+#| include: true
+#| echo: true
+```
+
+
+# Conclusion
+
+## Row {height="340px"}
+
+::: {.card title="Finding 1 — Ransomware Association"}
+
+My first research question investigates whether vulnerabilities with documented ransomware association exhibit different predicted exploitation probabilities. The median EPSS probability for the known association group is **`r pct(known_median)`**, compared with **`r pct(unknown_median)`** for the unknown group. The difference is **`r round(median_difference * 100, 2)` percentage points**.
+However, I also identify vulnerabilities with confirmed ransomware association and relatively low predicted probabilities, as well as vulnerabilities with unknown association and very high predicted probabilities.
+These observations demonstrate why a group-level relationship does not completely describe every individual vulnerability.
+
+:::
+
+::: {.card title="Finding 2 — Software Weaknesses"}
+
+The most frequently represented matched weakness is **`r most_common_weakness$cwe_key`**, with **`r num(most_common_weakness$records)` vulnerability records**. Among weakness categories containing at least ten available EPSS scores, **`r highest_weakness$cwe_key`** has the highest median probability of **`r pct(highest_weakness$median_epss)`**. My comparison of frequency and predicted probability provides complementary perspectives on technical weakness representation. The all-CWE sensitivity analysis additionally demonstrates why analytical choices about multi-label classifications must be documented.
+
+:::
+
+::: {.card title="Finding 3 — Temporal Cohorts"}
+
+My temporal investigation identifies the **`r highest_year$added_year`** cohort as having the highest median EPSS probability of **`r pct(highest_year$median_epss)`**. The **`r lowest_year$added_year`** cohort has the lowest median probability of **`r pct(lowest_year$median_epss)`**. These findings describe current probabilities across different KEV addition cohorts. They do not represent historical changes in individual EPSS scores. The presence of highly scored vulnerabilities in earlier cohorts demonstrates why catalog addition year should be interpreted alongside other forms of cybersecurity information.
+
+:::
+
+
+## Row {height="450px"}
+
+::: {.card title="Overall Research Conclusion"}
+
+My research began with a question about why certain cybersecurity vulnerabilities receive greater attention than others. Through integrating CISA KEV, FIRST EPSS, and MITRE CWE, I developed a more nuanced understanding of the different measurements that contribute to vulnerability intelligence.
+The ransomware analysis demonstrates the value of comparing documented associations with probability distributions. Rather than relying exclusively on a single average, I investigate medians, variability, probability composition, thresholds, and unusual observations.
+The software weakness analysis demonstrates why representation within a catalog should not automatically be interpreted as predicted exploitation probability. The comparison of first-CWE and all-CWE annotations also emphasizes that data preparation decisions influence the patterns communicated by an analysis.
+The temporal investigation demonstrates that vulnerabilities from different catalog addition cohorts may exhibit different probabilities even when measured using one common EPSS snapshot. However, the absence of historical probability measurements prevents me from establishing how individual predictions changed over time.
+Together, these findings support the central motivation of my project: cybersecurity indicators provide different but complementary information, and their value depends on careful interpretation.
+
+:::
+
+::: {.card title="What I Learned Through This Project"}
+
+This project has strengthened my understanding of how informatics and data analysis can contribute to complex real-world investigations.
+I learned that integrating independently maintained sources requires more than identifying matching variables. It also requires validating joins, examining missing information, documenting transformations, and understanding the meaning of each measurement.
+The project challenged my initial expectation that different cybersecurity indicators would necessarily correspond closely with one another.
+I developed a greater appreciation for the importance of exploratory analysis, statistical interpretation, and communicating uncertainty.
+Most importantly, I learned that responsible data science involves not only discovering patterns, but also understanding the boundaries of what those patterns can establish.
+
+:::
+
+
+# References
+
+## Row {height="420px"}
+
+::: {.card title="Primary Data Sources"}
+
+### Cybersecurity and Infrastructure Security Agency
+
+[Known Exploited Vulnerabilities Catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog)
+
+Primary source of documented exploitation evidence, vulnerability identifiers, affected products, ransomware association, dates, and weakness annotations.
+
+### Forum of Incident Response and Security Teams
+
+[Exploit Prediction Scoring System](https://www.first.org/epss/)
+
+[EPSS Data and Statistics](https://www.first.org/epss/data_stats)
+
+Source of predicted exploitation probabilities and relative percentile rankings.
+
+### MITRE
+
+[Common Weakness Enumeration](https://cwe.mitre.org/)
+
+[CWE Data Downloads](https://cwe.mitre.org/data/downloads.html)
+
+Source of standardized weakness classifications, names, and descriptions.
+
+:::
+
+::: {.card title="Background Research and Further Reading"}
+
+### National Institute of Standards and Technology
+
+[Guide to Enterprise Patch Management Planning — SP 800-40 Revision 4](https://csrc.nist.gov/pubs/sp/800/40/r4/final)
+
+Relevant background on enterprise patch management and its relationship to organizational security and preventive maintenance.
+
+[NIST Cybersecurity Framework](https://www.nist.gov/cyberframework)
+
+Broader context for understanding cybersecurity risk management.
+
+### Additional Resources for Future Research
+
+[FIRST Common Vulnerability Scoring System](https://www.first.org/cvss/)
+
+[OWASP Top 10](https://owasp.org/www-project-top-ten/)
+
+[Verizon Data Breach Investigations Report](https://www.verizon.com/business/resources/reports/dbir/)
+
+These additional resources provide potential avenues for extending my understanding of technical severity, software weaknesses, and documented cybersecurity incidents. They are not additional datasets used in the current calculations.
+
+:::
+
+
+## Row {height="270px"}
+
+::: {.card title="Data Snapshot and Reproducibility"}
+
+**CISA KEV:** Downloaded during my Fall 2026 research process.
+
+**FIRST EPSS:** October 22, 2026 snapshot.
+
+**MITRE CWE:** Downloaded during my Fall 2026 research process.
+
+Every displayed analytical statistic is calculated from the original local CSV files during the Quarto rendering process.
+The original data files are required to reproduce the calculations, while the rendered self-contained dashboard is intended to support browser-based exploration without requiring a running R server.
+
+:::
+
+
+# Group Information
+
+## Row {height="220px"}
+
+::: {.card title="Project Information"}
+
+**Project Title:**
+
+Cybersecurity Vulnerabilities: Known Exploitation, Predicted Risk, and Software Weaknesses
+
+**Course:**
+
+INFO 201 — University of Washington
+
+**Group Information:**
+
+My group is AD 6, and I am the sole member of the team, completing this project individually. My lab section is AD, which meets every Wednesday from 8:30 AM to 9:20 AM, and my TA is Yuta Banishky. I took responsibility for managing, developing, and completing all aspects of the project, with some external technical guidance from my uncle.
+
+:::
+
+
+## Row {height="330px"}
+
+::: {.card title="Researcher Information"}
+
+**Full name:**
+
+Sridevi Krishna Machar
+
+**University affiliation:**
+
+Informatics major - University of Washington [Information School] Seattle
+
+**UW email:**
+
+skm848@uw.edu
+
+**Research interest:**
+
+My research interest focuses on understanding the relationship between known cybersecurity exploitation, predicted exploitation probabilities, ransomware associations, and underlying software weaknesses. By integrating data from CISA KEV, FIRST EPSS, and MITRE CWE, I aim to investigate which vulnerabilities pose greater predicted exploitation risks and how they can be effectively prioritized. This research aligns with my interest in Red and Blue Team operations and my aspiration to work in a Purple Team, where understanding adversarial behavior and strengthening defensive strategies through data-driven decision-making are essential.
+
+**Biography:**
+
+My name is Sridevi Krishna Machar, and I am a Junior majoring in Informatics with specialization in Cybersecurity and Human Computer Interaction and AI ethics . I am passionate about understanding how cyberattacks occur and how organizations can strengthen their security defenses. I enjoy exploring real-world datasets, solving technical problems, and developing my programming and analytical skills. My long-term career goal is to work in a Purple Team, combining offensive and defensive security expertise to contribute to a safer digital environment.
+
+**Project contributions:**
+
+As the only member of my group (AD 6), I independently completed the majority of this project, including selecting the research topic, identifying reliable datasets, cleaning and merging data, developing research questions, writing and debugging R code, performing statistical analysis, interpreting findings, and documenting the project in Quarto. Since my project contains approximately 4,500 lines of code, I received guidance from one of my uncles , who works as a Software Engineer at Amazon, regarding project planning, code organization, and the implementation of advanced visualization techniques and he helped me with some parts of code especially with graph. His guidance included statistical visualizations such as violin plots, boxplots, ECDF plots, and bubble scatterplots; creative visualizations such as Sankey diagrams, interactive treemaps, and heatmaps; animated visualizations with playback controls; and interactive features such as threshold sliders, dropdown menus, linked chart highlighting, and interactive timelines. Apart from his technical guidance and planning assistance, I independently carried out the research, coding, data analysis, implementation, documentation, and interpretation of results. As an individual team member, I took full responsibility for managing the project, overcoming technical challenges, and completing the final deliverable.
+
+:::
+
+::: {.card title="Additional Group Information"}
+
+**NO AI Usage**
+My dashboard contains over 4,000 lines of code, formatting, and written explanations. Joining three datasets was the most challenging part and also felt that explaining my analytical decisions, research findings, visualizations, and limitations was just as important as writing the code itself, which contributed considerably to the overall length of the project. My uncle, a software engineer, mentored me in code organization, advanced programming techniques, and implementation. *I did not use generative AI to write my project code or perform the analysis*
+
+**Individual Work and Group Meeting Documentation**
+Since I am the sole member of Group AD 6, I completed this project individually and did not have any formal group meetings. Although I received occasional technical advice, help with coding abstract visualizations and planning assistance from my uncle, I independently carried out the project's research, coding, analysis, and documentation. As I primarily worked alone, I did not think to take photographs or screenshots of myself while working on the project. Therefore, I do not have a group meeting photograph to submit. Nevertheless, this experience helped me develop valuable skills in independent problem-solving, self-directed learning, time management, and seeking professional guidance when necessary.
+
+:::
